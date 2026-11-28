@@ -28,12 +28,13 @@ export type VariantDraft = {
   width: string;
   height: string;
   depth: string;
-  options: Record<string, string>;
+  /** The chosen value of each option, in option order ('' = not chosen yet). */
+  optionValueKeys: string[];
 };
 
 const DIMENSIONS = ['weight', 'width', 'height', 'depth'] as const;
 
-export function emptyVariantDraft(localeCodes: string[], key: string): VariantDraft {
+export function emptyVariantDraft(key: string, optionCount = 0): VariantDraft {
   return {
     key,
     images: [],
@@ -48,7 +49,7 @@ export function emptyVariantDraft(localeCodes: string[], key: string): VariantDr
     width: '0',
     height: '0',
     depth: '0',
-    options: Object.fromEntries(localeCodes.map((code) => [code, ''])),
+    optionValueKeys: new Array(optionCount).fill(''),
   };
 }
 
@@ -59,11 +60,7 @@ export const centsToText = (cents: number, uiLocale: string) =>
     useGrouping: false,
   }).format(cents / 100);
 
-export function variantToDraft(
-  variant: FormVariant,
-  localeCodes: string[],
-  uiLocale: string
-): VariantDraft {
+export function variantToDraft(variant: FormVariant, uiLocale: string): VariantDraft {
   const preset = TAX_PRESETS.includes(variant.tax);
   return {
     ...(variant.id !== undefined ? { id: variant.id } : {}),
@@ -83,9 +80,7 @@ export function variantToDraft(
     width: String(variant.width),
     height: String(variant.height),
     depth: String(variant.depth),
-    options: Object.fromEntries(
-      localeCodes.map((code) => [code, variant.translations[code]?.option ?? ''])
-    ),
+    optionValueKeys: [...(variant.optionValueKeys ?? [])],
   };
 }
 
@@ -98,12 +93,14 @@ export function parseDecimal(text: string): number | null {
 /** Validates the draft; returns the variant only when there are no errors. */
 export function draftToVariant(
   draft: VariantDraft,
-  defaultLocale: string
+  takenCombinations: Set<string> = new Set()
 ): { variant?: FormVariant; errors: ErrorMap } {
   const errors: ErrorMap = {};
 
-  if (!draft.options[defaultLocale]?.trim()) {
-    errors[`translations.${defaultLocale}.option`] = 'required';
+  // One value of each option, and a combination no other variant has.
+  if (draft.optionValueKeys.some((key) => !key)) errors.optionValueKeys = 'incomplete_combination';
+  else if (draft.optionValueKeys.length && takenCombinations.has(draft.optionValueKeys.join('|'))) {
+    errors.optionValueKeys = 'duplicate_combination';
   }
 
   const sku = draft.sku.trim();
@@ -170,9 +167,7 @@ export function draftToVariant(
       ...(stockAdjustment !== 0 ? { stockAdjustment, stockExpected: savedStock } : {}),
       ...dims,
       active: draft.active,
-      translations: Object.fromEntries(
-        Object.entries(draft.options).map(([code, option]) => [code, { option: option.trim() }])
-      ),
+      optionValueKeys: [...draft.optionValueKeys],
     },
   };
 }

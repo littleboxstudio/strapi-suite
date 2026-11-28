@@ -1,17 +1,26 @@
 import type {
   FieldError,
   ImageRecord,
+  OptionInput,
+  OptionValueInput,
   ProductDetail,
   ProductInput,
   TranslateInput,
   VariantInput,
 } from '../types';
+import { validateFormOptions } from './productOptions';
 
 /**
  * A variant as the form keeps it: `key` identifies the row, `images` feed the thumbnail and
  * `deletable` is false for a saved variant that is in some order (new variants: absent).
  */
 export type FormVariant = VariantInput & { key: string; images: ImageRecord[]; deletable?: boolean };
+
+/** A value as the form keeps it: `deletable` is false once one of its variants was ordered. */
+export type FormOptionValue = OptionValueInput & { deletable?: boolean };
+
+/** An option as the form keeps it (names and labels for every locale). */
+export type FormOption = Omit<OptionInput, 'values'> & { values: FormOptionValue[] };
 
 export type ProductTranslation = {
   name: string;
@@ -39,6 +48,8 @@ export type ProductOrganization = {
 export type ProductForm = {
   active: boolean;
   translations: Record<string, ProductTranslation>;
+  /** The product's options; each variant holds one value key per option, in this order. */
+  options: FormOption[];
   variants: FormVariant[];
   organization: ProductOrganization;
 };
@@ -67,6 +78,7 @@ export function emptyProductForm(localeCodes: string[]): ProductForm {
   return {
     active: true,
     translations: Object.fromEntries(localeCodes.map((code) => [code, blankTranslation()])),
+    options: [],
     variants: [],
     organization: emptyOrganization(),
   };
@@ -134,11 +146,34 @@ export function productFormFromDetail(detail: ProductDetail, localeCodes: string
     key: `id-${v.id}`,
     images: v.images ?? [],
     translations: Object.fromEntries(
-      localeCodes.map((code) => [code, { option: v.translations[code]?.option ?? '' }])
+      localeCodes.map((code) => [code, { option: v.translations?.[code]?.option ?? '' }])
     ),
+    optionValueKeys: v.optionValueKeys ?? [],
   }));
 
-  return { active: detail.active, translations, variants, organization: organizationFromDetail(detail) };
+  const options: FormOption[] = (detail.options ?? []).map((o) => ({
+    key: o.key,
+    id: o.id,
+    translations: Object.fromEntries(
+      localeCodes.map((code) => [code, { name: o.translations[code]?.name ?? '' }])
+    ),
+    values: o.values.map((v) => ({
+      key: v.key,
+      id: v.id,
+      translations: Object.fromEntries(
+        localeCodes.map((code) => [code, { label: v.translations[code]?.label ?? '' }])
+      ),
+      deletable: v.deletable,
+    })),
+  }));
+
+  return {
+    active: detail.active,
+    translations,
+    options,
+    variants,
+    organization: organizationFromDetail(detail),
+  };
 }
 
 /**
@@ -164,8 +199,22 @@ export function buildProductInput(form: ProductForm): ProductInput {
         { name: t.name, shortDescription: t.shortDescription, description: t.description },
       ])
     ),
+    // The variant text is composed by the server from the values: only the value keys are sent.
+    options: form.options.map((o) => ({
+      key: o.key,
+      ...(o.id !== undefined ? { id: o.id } : {}),
+      translations: o.translations,
+      values: o.values.map((v) => ({
+        key: v.key,
+        ...(v.id !== undefined ? { id: v.id } : {}),
+        translations: v.translations,
+      })),
+    })),
     variants: form.variants.map(
-      ({ key: _key, images: _images, deletable: _deletable, ...variant }) => variant
+      ({ key: _key, images: _images, deletable: _deletable, translations: _texts, ...variant }) => ({
+        ...variant,
+        optionValueKeys: variant.optionValueKeys ?? [],
+      })
     ),
   };
 }
@@ -193,6 +242,7 @@ export function validateProductForm(form: ProductForm, defaultLocale: string): F
   if (form.variants.length === 0) {
     errors.push({ path: 'variants', code: 'min_variants' });
   }
+  errors.push(...validateFormOptions(form, defaultLocale));
   return errors;
 }
 
@@ -247,7 +297,8 @@ export function extractFieldErrors(err: unknown): FieldError[] | null {
 }
 
 const PRODUCT_FIELDS = ['name', 'shortDescription', 'description'] as const;
-const OPTION_KEY = /^variants\.(\d+)\.option$/;
+const OPTION_NAME_KEY = /^options\.(\d+)\.name$/;
+const VALUE_LABEL_KEY = /^options\.(\d+)\.values\.(\d+)\.label$/;
 
 const fieldIsBlank = (field: (typeof PRODUCT_FIELDS)[number], value: string | undefined) =>
   field === 'description' ? isBlankHtml(value ?? '') : isBlank(value);
@@ -267,9 +318,14 @@ export function buildTranslationRequest(
   PRODUCT_FIELDS.forEach((field) => {
     if (source && !fieldIsBlank(field, source[field])) strings[field] = source[field];
   });
-  form.variants.forEach((v, i) => {
-    const option = v.translations[defaultLocale]?.option;
-    if (!isBlank(option)) strings[`variants.${i}.option`] = option;
+  // Option names and value labels; the variant texts are composed from them by the server.
+  form.options.forEach((o, i) => {
+    const name = o.translations[defaultLocale]?.name;
+    if (!isBlank(name)) strings[`options.${i}.name`] = name;
+    o.values.forEach((v, j) => {
+      const label = v.translations[defaultLocale]?.label;
+      if (!isBlank(label)) strings[`options.${i}.values.${j}.label`] = label;
+    });
   });
 
   const keys = Object.keys(strings);
@@ -279,8 +335,12 @@ export function buildTranslationRequest(
     (code) =>
       code !== defaultLocale &&
       keys.some((key) => {
-        const match = key.match(OPTION_KEY);
-        if (match) return isBlank(form.variants[Number(match[1])].translations[code]?.option);
+        const name = key.match(OPTION_NAME_KEY);
+        if (name) return isBlank(form.options[Number(name[1])].translations[code]?.name);
+        const label = key.match(VALUE_LABEL_KEY);
+        if (label) {
+          return isBlank(form.options[Number(label[1])].values[Number(label[2])].translations[code]?.label);
+        }
         const field = key as (typeof PRODUCT_FIELDS)[number];
         return fieldIsBlank(field, form.translations[code]?.[field]);
       })
@@ -297,19 +357,27 @@ export function applyTranslations(
   const next: ProductForm = {
     ...form,
     translations: { ...form.translations },
-    variants: form.variants.map((v) => ({ ...v, translations: { ...v.translations } })),
+    options: form.options.map((o) => ({
+      ...o,
+      translations: { ...o.translations },
+      values: o.values.map((v) => ({ ...v, translations: { ...v.translations } })),
+    })),
   };
 
   Object.entries(translations).forEach(([code, strings]) => {
     const t = { ...(next.translations[code] ?? blankTranslation()) };
     Object.entries(strings).forEach(([key, value]) => {
       if (isBlank(value)) return;
-      const match = key.match(OPTION_KEY);
-      if (match) {
-        const variant = next.variants[Number(match[1])];
-        if (variant && isBlank(variant.translations[code]?.option)) {
-          variant.translations[code] = { option: value };
-        }
+      const name = key.match(OPTION_NAME_KEY);
+      if (name) {
+        const option = next.options[Number(name[1])];
+        if (option && isBlank(option.translations[code]?.name)) option.translations[code] = { name: value };
+        return;
+      }
+      const label = key.match(VALUE_LABEL_KEY);
+      if (label) {
+        const target = next.options[Number(label[1])]?.values[Number(label[2])];
+        if (target && isBlank(target.translations[code]?.label)) target.translations[code] = { label: value };
         return;
       }
       const field = key as (typeof PRODUCT_FIELDS)[number];

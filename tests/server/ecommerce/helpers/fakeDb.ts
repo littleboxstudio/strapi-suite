@@ -173,6 +173,9 @@ export function createFakeDb(
     if (!pop) return { ...row };
     const out = { ...row };
     for (const [key, spec] of Object.entries(pop) as [string, any][]) {
+      // A relation a test does not declare (e.g. product options in tests that never use them)
+      // populates as absent instead of failing.
+      if (!relations[uid]?.[key]) continue;
       const [target, fk, kind] = relations[uid][key];
       const nested = spec === true ? null : spec.populate;
       if (kind === 'manyToOne') {

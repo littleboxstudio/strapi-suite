@@ -81,6 +81,17 @@ const EcommerceProductController = ({ strapi }: { strapi: Core.Strapi }) => {
       }
     },
 
+    /** Copies the product (inactive, "(copy)"); answers the copy's id. */
+    async duplicate(ctx: any) {
+      try {
+        const result = await products().duplicate(toId(ctx), actorOf(ctx));
+        ctx.status = 201;
+        ctx.body = { id: result.id };
+      } catch (err) {
+        return handleDomainError(ctx, err);
+      }
+    },
+
     async setActive(ctx: any) {
       const active = ctx.request.body?.active;
       if (typeof active !== 'boolean') return ctx.badRequest('active must be a boolean');
@@ -200,18 +211,24 @@ const EcommerceProductController = ({ strapi }: { strapi: Core.Strapi }) => {
       const source = locales.find((l) => l.code === sourceLocale);
       if (!source) return ctx.badRequest(`The locale ${sourceLocale} is not configured`);
 
-      // The most characters each field accepts: a product field by its name, a variant option as
-      // `variants.<i>.option`.
+      // The most characters each field accepts: a product field by its name, an option name as
+      // `options.<i>.name`, a value label as `options.<i>.values.<j>.label`.
       const config: any = strapi.config?.get?.(`plugin::${PLUGIN_ID}`);
       const attributesOf = (uid: string | undefined): Record<string, any> =>
         (uid ? (strapi.contentType?.(uid as any) as any)?.attributes : undefined) ?? {};
       const productAttributes = attributesOf(config?.uuid?.modules?.ecommerce?.productTranslation);
       const variantAttributes = attributesOf(config?.uuid?.modules?.ecommerce?.variantTranslation);
+      const optionAttributes = attributesOf(config?.uuid?.modules?.ecommerce?.productOptionTranslation);
+      const valueAttributes = attributesOf(config?.uuid?.modules?.ecommerce?.productOptionValueTranslation);
       const maxLengths: Record<string, number> = {};
       for (const key of Object.keys(strings)) {
         const max = /^variants\.\d+\.option$/.test(key)
           ? fieldMaxLength(variantAttributes.option)
-          : fieldMaxLength(productAttributes[key]);
+          : /^options\.\d+\.name$/.test(key)
+            ? fieldMaxLength(optionAttributes.name)
+            : /^options\.\d+\.values\.\d+\.label$/.test(key)
+              ? fieldMaxLength(valueAttributes.label)
+              : fieldMaxLength(productAttributes[key]);
         if (max) maxLengths[key] = max;
       }
 

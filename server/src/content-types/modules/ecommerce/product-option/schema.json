@@ -1,0 +1,49 @@
+{
+  "kind": "collectionType",
+  "collectionName": "ltb_st_module_ecommerce_product_options",
+  "info": {
+    "singularName": "ltb-st-module-ecommerce-product-option",
+    "pluralName": "ltb-st-module-ecommerce-product-options",
+    "displayName": "Littlebox Strapi Suite - E-commerce Product Option",
+    "description": "Model for managing Littlebox Strapi Suite E-commerce Product Option"
+  },
+  "options": {
+    "draftAndPublish": false,
+    "comment": ""
+  },
+  "attributes": {
+    "product": {
+      "type": "relation",
+      "relation": "manyToOne",
+      "target": "plugin::littlebox-strapi-suite.ltb-st-module-ecommerce-product",
+      "inversedBy": "options"
+    },
+    "position": {
+      "type": "integer",
+      "default": 0
+    },
+    "values": {
+      "type": "relation",
+      "relation": "oneToMany",
+      "target": "plugin::littlebox-strapi-suite.ltb-st-module-ecommerce-product-option-value",
+      "mappedBy": "option"
+    },
+    "translations": {
+      "type": "relation",
+      "relation": "oneToMany",
+      "target": "plugin::littlebox-strapi-suite.ltb-st-module-ecommerce-product-option-translation",
+      "mappedBy": "option"
+    }
+  },
+  "pluginOptions": {
+    "content-manager": {
+      "visible": false
+    },
+    "content-type-builder": {
+      "visible": false
+    },
+    "i18n": {
+      "localized": false
+    }
+  }
+}

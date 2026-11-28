@@ -20,7 +20,25 @@ export type VariantInput = {
   active: boolean;
   /** The "was" price in cents; when set it must be above `price`. Omitted = unchanged. */
   compareAtPrice?: number | null;
-  translations: Record<string, { option: string }>;
+  /** The variant's text per locale: composed by the server from its values (read only). */
+  translations?: Record<string, { option: string }>;
+  /** One value key per option, in option order. */
+  optionValueKeys?: string[];
+};
+
+/** A value of a product option; `key` is `id-<id>` for saved ones, any unique string for new ones. */
+export type OptionValueInput = {
+  key: string;
+  id?: number;
+  translations: Record<string, { label: string }>;
+};
+
+/** A product option (Size, Colour…) and its ordered values. */
+export type OptionInput = {
+  key: string;
+  id?: number;
+  translations: Record<string, { name: string }>;
+  values: OptionValueInput[];
 };
 
 export type ProductInput = {
@@ -30,6 +48,8 @@ export type ProductInput = {
     { name: string; slug?: string; shortDescription?: string; description: string }
   >;
   variants: VariantInput[];
+  /** The product's options; variants are combinations of their values. */
+  options?: OptionInput[];
   // Organization fields: omitted = unchanged on update (empty on create); null clears.
   categoryId?: number | null;
   tagIds?: number[];
@@ -58,6 +78,14 @@ export type FieldError = {
     | 'STOCK_CHANGED'
     | 'compare_at_not_above_price'
     | 'too_long'
+    | 'duplicate_option'
+    | 'duplicate_value'
+    | 'min_values'
+    | 'incomplete_combination'
+    | 'duplicate_combination'
+    | 'single_variant'
+    | 'too_many_variants'
+    | 'options_required'
     | 'unknown'
     | 'automated_collection'
     | 'too_many';
@@ -90,8 +118,13 @@ export type ProductListItem = {
 
 export type ProductDetail = Omit<
   ProductInput,
-  'variants' | 'categoryId' | 'tagIds' | 'tagNames' | 'collectionIds'
+  'variants' | 'categoryId' | 'tagIds' | 'tagNames' | 'collectionIds' | 'options'
 > & {
+  /** Saved options; a value is not deletable once one of its variants was ordered. */
+  options: (Omit<OptionInput, 'values'> & {
+    id: number;
+    values: (OptionValueInput & { id: number; deletable: boolean })[];
+  })[];
   id: number;
   images: ImageRecord[];
   /** False once the product is in any order: it can only be deactivated. */

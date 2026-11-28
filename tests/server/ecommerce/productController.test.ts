@@ -84,6 +84,47 @@ describe('EcommerceProductController', () => {
     expect(translateStrings.mock.calls[0][4]).toEqual({ name: 255, description: 2000, 'variants.0.option': 80 });
   });
 
+  it('translate limits option names and value labels by their fields', async () => {
+    const translateStrings = vi.fn().mockResolvedValue({ translations: {}, failed: 0, errors: [] });
+    const attributes: Record<string, any> = {
+      'plugin::x.option-translation': { name: { type: 'string' } },
+      'plugin::x.value-translation': { label: { type: 'string', maxLength: 40 } },
+    };
+    const strapi: any = {
+      plugin: () => ({
+        service: () => ({
+          getCredentials: vi.fn().mockResolvedValue({ apiKey: 'k' }),
+          getLocales: vi.fn().mockResolvedValue([{ code: 'en', name: 'English' }, { code: 'pt', name: 'PT' }]),
+          translateStrings,
+        }),
+      }),
+      config: {
+        get: () => ({
+          uuid: {
+            modules: {
+              ecommerce: {
+                productOptionTranslation: 'plugin::x.option-translation',
+                productOptionValueTranslation: 'plugin::x.value-translation',
+              },
+            },
+          },
+        }),
+      },
+      contentType: (uid: string) => ({ attributes: attributes[uid] }),
+    };
+    const ctx: any = {
+      request: {
+        body: {
+          sourceLocale: 'en',
+          targetLocales: ['pt'],
+          strings: { 'options.0.name': 'Size', 'options.0.values.1.label': 'Medium' },
+        },
+      },
+    };
+    await createController({ strapi }).translate(ctx);
+    expect(translateStrings.mock.calls[0][4]).toEqual({ 'options.0.name': 255, 'options.0.values.1.label': 40 });
+  });
+
   it('aiFailureReason keeps the provider message and masks keys', () => {
     const raw = 'pt: OpenAI request failed with status 429: {\n  "error": {\n    "message": "You have no credits remaining.",\n    "type": "insufficient_quota"\n  }\n}';
     expect(aiFailureReason(raw)).toBe('You have no credits remaining.');
@@ -191,6 +232,25 @@ describe('EcommerceProductController', () => {
     expect(update).toHaveBeenCalledWith(5, body, 'user:3');
     await controller.update({ request: { body }, params: { id: '5' } } as any);
     expect(update).toHaveBeenLastCalledWith(5, body, 'system');
+  });
+
+  it('duplicate returns 201 with the copy id, the admin user as actor', async () => {
+    const duplicate = vi.fn().mockResolvedValue({ id: 9 });
+    const controller = setup({ EcommerceProductService: { duplicate } });
+    const ctx: any = { params: { id: '4' }, state: { user: { id: 3 } } };
+    await controller.duplicate(ctx);
+    expect(duplicate).toHaveBeenCalledWith(4, 'user:3');
+    expect(ctx.status).toBe(201);
+    expect(ctx.body).toEqual({ id: 9 });
+  });
+
+  it('duplicate of a missing product is 404', async () => {
+    const controller = setup({
+      EcommerceProductService: { duplicate: vi.fn().mockRejectedValue(new EcommerceNotFoundError('Product not found')) },
+    });
+    const ctx: any = { params: { id: '4' }, notFound: vi.fn(), badRequest: vi.fn() };
+    await controller.duplicate(ctx);
+    expect(ctx.notFound).toHaveBeenCalledWith('Product not found');
   });
 });
 

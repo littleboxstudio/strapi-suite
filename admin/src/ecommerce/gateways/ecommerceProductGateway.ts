@@ -22,6 +22,7 @@ export default interface EcommerceProductGateway {
   updateProduct(id: number, input: ProductInput): Promise<void>;
   deleteProduct(id: number): Promise<void>;
   setProductActive(id: number, active: boolean): Promise<{ active: boolean }>;
+  duplicateProduct(id: number): Promise<{ id: number }>;
   setVariantActive(id: number, active: boolean): Promise<{ active: boolean }>;
   uploadImage(form: FormData): Promise<ImageRecord>;
   deleteImage(id: number): Promise<void>;
@@ -61,6 +62,10 @@ export class EcommerceProductGatewayHttp implements EcommerceProductGateway {
 
   async setProductActive(id: number, active: boolean): Promise<{ active: boolean }> {
     return this.httpClient.put(`${this.base}/products/${id}/active`, { active });
+  }
+
+  async duplicateProduct(id: number): Promise<{ id: number }> {
+    return this.httpClient.post(`${this.base}/products/${id}/duplicate`, {});
   }
 
   async setVariantActive(id: number, active: boolean): Promise<{ active: boolean }> {

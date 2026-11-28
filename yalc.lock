@@ -2,7 +2,7 @@
   "version": "v1",
   "packages": {
     "@littlebox/strapi-suite": {
-      "signature": "2fe37f40b5d203e427f1ac68adf67988",
+      "signature": "e346746c1220afc3cbe07c26d65fe3f6",
       "file": true
     }
   }

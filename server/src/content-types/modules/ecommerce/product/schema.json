@@ -28,6 +28,12 @@
       "target": "plugin::littlebox-strapi-suite.ltb-st-module-ecommerce-variant",
       "mappedBy": "product"
     },
+    "options": {
+      "type": "relation",
+      "relation": "oneToMany",
+      "target": "plugin::littlebox-strapi-suite.ltb-st-module-ecommerce-product-option",
+      "mappedBy": "product"
+    },
     "images": {
       "type": "relation",
       "relation": "oneToMany",

@@ -43,9 +43,20 @@ const form = (over: Partial<ProductForm> = {}): ProductForm => ({
     en: { name: 'Shirt', shortDescription: 'Short', description: '<p>Nice</p>' },
     pt: { name: '', shortDescription: '', description: '' },
   },
+  options: [],
   variants: [variant()],
   organization: emptyOrganization(),
   ...over,
+});
+
+/** Colour (Black, White) with the variants in that order. */
+const colour = (pt: [string, string, string] = ['', '', '']) => ({
+  key: 'colour',
+  translations: { en: { name: 'Colour' }, pt: { name: pt[0] } },
+  values: [
+    { key: 'black', translations: { en: { label: 'Black' }, pt: { label: pt[1] } } },
+    { key: 'white', translations: { en: { label: 'White' }, pt: { label: pt[2] } } },
+  ],
 });
 
 describe('emptyProductForm', () => {
@@ -56,6 +67,7 @@ describe('emptyProductForm', () => {
         en: { name: '', shortDescription: '', description: '' },
         pt: { name: '', shortDescription: '', description: '' },
       },
+      options: [],
       variants: [],
       organization: {
         category: null,
@@ -74,6 +86,7 @@ describe('productFormFromDetail', () => {
       active: false,
       deletable: true,
       images: [],
+      options: [],
       translations: { en: { name: 'Shirt', slug: 'shirt', description: '<p>x</p>' } },
       categoryId: null,
       categoryPath: [],
@@ -125,6 +138,7 @@ describe('productFormFromDetail', () => {
       active: true,
       deletable: true,
       images: [],
+      options: [],
       translations: { en: { name: 'Shirt', slug: 'shirt', description: '<p>x</p>' } },
       categoryId: 3,
       categoryPath: [
@@ -177,8 +191,9 @@ describe('buildProductInput', () => {
       height: 0,
       depth: 0,
       active: true,
-      translations: { en: { option: 'Black' }, pt: { option: '' } },
+      optionValueKeys: [],
     });
+    expect(input.options).toEqual([]);
     expect('key' in input.variants[0]).toBe(false);
     expect('deletable' in input.variants[0]).toBe(false);
   });
@@ -356,12 +371,7 @@ describe('error mapping', () => {
 
 describe('AI translation', () => {
   it('asks only for locales that have blank fields, sending default-locale strings', () => {
-    const f = form({
-      variants: [
-        variant(),
-        variant({ key: 'k2', translations: { en: { option: 'White' }, pt: { option: 'Branco' } } }),
-      ],
-    });
+    const f = form({ options: [colour(['', '', 'Branco'])] });
     expect(buildTranslationRequest(f, 'en', LOCALES)).toEqual({
       sourceLocale: 'en',
       targetLocales: ['pt'],
@@ -369,17 +379,17 @@ describe('AI translation', () => {
         name: 'Shirt',
         shortDescription: 'Short',
         description: '<p>Nice</p>',
-        'variants.0.option': 'Black',
-        'variants.1.option': 'White',
+        'options.0.name': 'Colour',
+        'options.0.values.0.label': 'Black',
+        'options.0.values.1.label': 'White',
       },
     });
   });
 
   it('skips blank source strings and fully translated locales', () => {
-    const f = form();
+    const f = form({ options: [colour(['Cor', 'Preto', 'Branco'])] });
     f.translations.en.shortDescription = '';
     f.translations.pt = { name: 'Camisa', shortDescription: '', description: '<p>Boa</p>' };
-    f.variants[0].translations.pt.option = 'Preto';
     expect(buildTranslationRequest(f, 'en', LOCALES)).toBeNull();
   });
 
@@ -388,15 +398,17 @@ describe('AI translation', () => {
   });
 
   it('fills only blank fields, never overwriting', () => {
-    const f = form();
+    const f = form({ options: [colour(['', '', 'Branco'])] });
     f.translations.pt.name = 'Camisola';
     const result = applyTranslations(f, {
       pt: {
         name: 'Camisa',
         shortDescription: 'Curta',
         description: '<p>Boa</p>',
-        'variants.0.option': 'Preto',
-        'variants.5.option': 'Ignored',
+        'options.0.name': 'Cor',
+        'options.0.values.0.label': 'Preto',
+        'options.0.values.1.label': 'Ignored, already translated',
+        'options.5.values.0.label': 'Ignored',
       },
     });
     expect(result.translations.pt).toEqual({
@@ -404,7 +416,9 @@ describe('AI translation', () => {
       shortDescription: 'Curta',
       description: '<p>Boa</p>',
     });
-    expect(result.variants[0].translations.pt.option).toBe('Preto');
+    expect(result.options[0].translations.pt.name).toBe('Cor');
+    expect(result.options[0].values.map((v) => v.translations.pt.label)).toEqual(['Preto', 'Branco']);
     expect(f.translations.pt.shortDescription).toBe('');
+    expect(f.options[0].values[0].translations.pt.label).toBe('');
   });
 });

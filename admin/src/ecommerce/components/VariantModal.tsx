@@ -14,11 +14,10 @@ import {
   Typography,
 } from '@strapi/design-system';
 import { getTranslation } from '../../core/utils/getTranslation';
-import { LocaleSwitcher } from './LocaleSwitcher';
 import { Gallery } from './Gallery';
 import SetVariantActive from '../usecases/setVariantActive';
 import { ActionConfirmModal } from './ActionConfirmModal';
-import type { ErrorMap, FormVariant } from '../utils/productForm';
+import type { ErrorMap, FormOption, FormVariant } from '../utils/productForm';
 import type { ImageRecord } from '../types';
 import {
   TAX_OTHER,
@@ -35,10 +34,14 @@ type Props = {
   /** The variant being edited, or null to create one with `newKey`. */
   variant: FormVariant | null;
   newKey: string;
-  locales: { code: string; name: string }[];
+  /** The product's options: one select each (none for a product without options). */
+  options: FormOption[];
+  /** The combinations of the other variants (`combinationKey`), which this one cannot repeat. */
+  takenCombinations: Set<string>;
   defaultLocale: string;
+  /** The locale the option names and labels are shown in (default-locale text when blank). */
   initialLocale: string;
-  /** Server errors for this variant, paths relative to it (`sku`, `translations.en.option`). */
+  /** Server errors for this variant, paths relative to it (`sku`, `optionValueKeys`). */
   serverErrors: ErrorMap;
   onClose: () => void;
   onConfirm: (variant: FormVariant) => void;
@@ -54,7 +57,8 @@ type TextField =
 const VariantModal = ({
   variant,
   newKey,
-  locales,
+  options,
+  takenCombinations,
   defaultLocale,
   initialLocale,
   serverErrors,
@@ -66,13 +70,16 @@ const VariantModal = ({
   const { formatMessage, locale: uiLocale } = useIntl();
   const t = (id: string, values?: Record<string, any>) =>
     formatMessage({ id: getTranslation(id) }, values);
-  const codes = locales.map((l) => l.code);
+  const locale = initialLocale;
 
   const [draft, setDraft] = useState<VariantDraft>(() =>
-    variant ? variantToDraft(variant, codes, uiLocale) : emptyVariantDraft(codes, newKey)
+    variant ? variantToDraft(variant, uiLocale) : emptyVariantDraft(newKey, options.length)
   );
   const [errors, setErrors] = useState<ErrorMap>(serverErrors);
-  const [locale, setLocale] = useState(initialLocale);
+
+  /** A name or label in the shown locale, the default-locale one when blank. */
+  const textIn = (texts: Record<string, any>, field: 'name' | 'label') =>
+    texts[locale]?.[field]?.trim() || texts[defaultLocale]?.[field] || '';
   const [toggling, setToggling] = useState(false);
   const [confirmToggle, setConfirmToggle] = useState(false);
   const { toggleNotification } = useNotification();
@@ -108,7 +115,6 @@ const VariantModal = ({
     }
   };
 
-  const optionPath = (code: string) => `translations.${code}.option`;
 
   const clearError = (path: string) =>
     setErrors((current) => {
@@ -128,10 +134,9 @@ const VariantModal = ({
     errors[path] ? t(`ecommerce.product.errors.${errors[path]}`) : undefined;
 
   const confirm = () => {
-    const result = draftToVariant(draft, defaultLocale);
+    const result = draftToVariant(draft, takenCombinations);
     if (!result.variant) {
       setErrors(result.errors);
-      if (result.errors[optionPath(defaultLocale)]) setLocale(defaultLocale);
       return;
     }
     onConfirm(withAdjustmentKey(result.variant, variant));
@@ -163,36 +168,41 @@ const VariantModal = ({
         </Modal.Header>
         <Modal.Body>
           <Flex direction="column" alignItems="stretch" gap={5}>
-            <LocaleSwitcher
-              locales={locales}
-              defaultLocale={defaultLocale}
-              value={locale}
-              onChange={setLocale}
-              isFilled={(code) => !!draft.options[code]?.trim()}
-              label={t('ecommerce.product.locale')}
-            />
-
             <Grid.Root gap={4}>
-              <Grid.Item col={6} s={12} direction="column" alignItems="stretch">
-                <Field.Root
-                  name="option"
-                  error={errorText(optionPath(locale))}
-                  required={locale === defaultLocale}
-                  hint={t('ecommerce.product.variant.option.hint')}
-                >
-                  <Field.Label>{t('ecommerce.product.variant.option')}</Field.Label>
-                  <TextInput
-                    value={draft.options[locale] ?? ''}
-                    onChange={(e: any) => {
-                      const value = e.target.value;
-                      setDraft((d) => ({ ...d, options: { ...d.options, [locale]: value } }));
-                      clearError(optionPath(locale));
-                    }}
-                  />
-                  <Field.Error />
-                  <Field.Hint />
-                </Field.Root>
-              </Grid.Item>
+              {options.map((option, i) => (
+                <Grid.Item key={option.key} col={6} s={12} direction="column" alignItems="stretch">
+                  <Field.Root
+                    name={`option-${i}`}
+                    required
+                    error={
+                      !draft.optionValueKeys[i] || i === options.length - 1
+                        ? errorText('optionValueKeys')
+                        : undefined
+                    }
+                  >
+                    <Field.Label>{textIn(option.translations, 'name')}</Field.Label>
+                    <SingleSelect
+                      value={draft.optionValueKeys[i] || undefined}
+                      placeholder={t('ecommerce.product.variant.chooseValue')}
+                      onChange={(value: string | number) => {
+                        setDraft((d) => {
+                          const keys = [...d.optionValueKeys];
+                          keys[i] = String(value);
+                          return { ...d, optionValueKeys: keys };
+                        });
+                        clearError('optionValueKeys');
+                      }}
+                    >
+                      {option.values.map((value) => (
+                        <SingleSelectOption key={value.key} value={value.key}>
+                          {textIn(value.translations, 'label')}
+                        </SingleSelectOption>
+                      ))}
+                    </SingleSelect>
+                    <Field.Error />
+                  </Field.Root>
+                </Grid.Item>
+              ))}
               <Grid.Item col={6} s={12} direction="column" alignItems="stretch">
                 {textField('sku', { required: true })}
               </Grid.Item>

@@ -11,12 +11,14 @@ import {
   slugify,
   validateProductInput,
 } from './domain/catalog';
-import type { ImageRecord, StoredImage } from './images';
+import type { ImageOwner, ImageRecord, StoredImage } from './images';
+import { duplicateProductInput } from './domain/productDuplicate';
 import { galleryCover, sortGallery } from './domain/galleryImages';
 import type { StockMoveInput } from './stock';
 import { EcommerceNotFoundError, EcommerceValidationError } from './errors';
 import { categoryPath, subtreeIds, type CategoryNode } from './domain/organization';
 import { deleteMatching } from '../../../utils/deleteMatching';
+import { composeOptionText, textLocales, type OptionInput } from './domain/productOptions';
 
 const PAGE_SIZE = 50 as const;
 
@@ -44,10 +46,17 @@ export type ProductListFilters = {
   collectionId?: number;
 };
 
+/** A saved option with its values; keys are `id-<id>`; a value is not deletable once ordered. */
+export type ProductOptionDetail = Omit<OptionInput, 'values'> & {
+  id: number;
+  values: (OptionInput['values'][number] & { id: number; deletable: boolean })[];
+};
+
 export type ProductDetail = Omit<
   ProductInput,
-  'variants' | 'categoryId' | 'tagIds' | 'tagNames' | 'collectionIds'
+  'variants' | 'categoryId' | 'tagIds' | 'tagNames' | 'collectionIds' | 'options'
 > & {
+  options: ProductOptionDetail[];
   id: number;
   images: ImageRecord[];
   /** False once any order (in any state) has a line with this product: it can only be deactivated. */
@@ -95,7 +104,10 @@ const EcommerceProductService = ({ strapi }: { strapi: Core.Strapi }) => {
     return config.uuid.modules.ecommerce;
   };
   const locales = () => strapi.plugin('i18n').service('locales');
-  const images = (): { removeFiles(records: StoredImage[]): Promise<void> } =>
+  const images = (): {
+    removeFiles(records: StoredImage[]): Promise<void>;
+    copyGallery(from: ImageOwner, to: ImageOwner): Promise<number>;
+  } =>
     strapi.plugin(PLUGIN_ID).service('EcommerceImageService');
   const stock = (): { move(input: StockMoveInput): Promise<{ applied: boolean }> } =>
     strapi.plugin(PLUGIN_ID).service('EcommerceStockService');
@@ -256,6 +268,153 @@ const EcommerceProductService = ({ strapi }: { strapi: Core.Strapi }) => {
     return all.map((l: any) => ({ code: l.code, name: l.name }));
   };
 
+  /** Upserts the translation rows of an option or a value; a blank text removes that locale. */
+  const syncTexts = async (
+    uid: string,
+    rel: 'option' | 'value',
+    ownerId: number,
+    field: 'name' | 'label',
+    translations: Record<string, any> | undefined
+  ) => {
+    const q = strapi.db.query(uid as any);
+    for (const [locale, t] of Object.entries(translations ?? {})) {
+      const text = typeof t?.[field] === 'string' ? t[field].trim() : '';
+      if (!text) {
+        await deleteMatching(q, { [rel]: ownerId, locale });
+        continue;
+      }
+      const existing = await q.findOne({ where: { [rel]: ownerId, locale } });
+      if (existing) await q.update({ where: { id: existing.id }, data: { [field]: text } });
+      else await q.create({ data: { [rel]: ownerId, locale, [field]: text } });
+    }
+  };
+
+  /** Deletes values (and their translations); their links to variants go with them. */
+  const deleteValues = async (ids: number[]) => {
+    const u = uids();
+    for (const id of ids) {
+      await strapi.db.query(u.productOptionValueTranslation).deleteMany({ where: { value: id } });
+      await strapi.db.query(u.productOptionValue).delete({ where: { id } });
+    }
+  };
+
+  /**
+   * Makes the product's stored options and values match the payload (order = position) and returns
+   * each payload value key mapped to its stored id and its labels per locale. Runs after removed
+   * variants are gone, so a removed value is never linked to a kept variant.
+   */
+  const syncOptions = async (
+    productId: number,
+    options: OptionInput[]
+  ): Promise<Map<string, { id: number; labels: Record<string, string> }>> => {
+    const u = uids();
+    const stored: any[] = await strapi.db.query(u.productOption).findMany({
+      where: { product: { id: productId } },
+      populate: { values: true },
+    });
+    const storedById = new Map(stored.map((o) => [o.id, o]));
+    const byKey = new Map<string, { id: number; labels: Record<string, string> }>();
+    const keptOptions = new Set<number>();
+
+    for (let i = 0; i < options.length; i += 1) {
+      const option = options[i];
+      let optionId: number;
+      const own = isPositiveInt(option.id) ? storedById.get(option.id) : undefined;
+      if (own) {
+        optionId = own.id;
+        await strapi.db.query(u.productOption).update({ where: { id: optionId }, data: { position: i } });
+      } else {
+        const created = await strapi.db.query(u.productOption).create({ data: { product: productId, position: i } });
+        optionId = created.id;
+      }
+      keptOptions.add(optionId);
+      await syncTexts(u.productOptionTranslation, 'option', optionId, 'name', option.translations);
+
+      const ownValues = new Map<number, any>((own?.values ?? []).map((v: any) => [v.id, v]));
+      const keptValues = new Set<number>();
+      const values = option.values ?? [];
+      for (let j = 0; j < values.length; j += 1) {
+        const value = values[j];
+        let valueId: number;
+        if (isPositiveInt(value.id) && ownValues.has(value.id)) {
+          valueId = value.id;
+          await strapi.db.query(u.productOptionValue).update({ where: { id: valueId }, data: { position: j } });
+        } else {
+          const created = await strapi.db
+            .query(u.productOptionValue)
+            .create({ data: { option: optionId, position: j } });
+          valueId = created.id;
+        }
+        keptValues.add(valueId);
+        await syncTexts(u.productOptionValueTranslation, 'value', valueId, 'label', value.translations);
+        const labels: Record<string, string> = {};
+        for (const [locale, t] of Object.entries(value.translations ?? {})) {
+          if (!isBlank(t?.label)) labels[locale] = t.label.trim();
+        }
+        byKey.set(value.key, { id: valueId, labels });
+      }
+      await deleteValues([...ownValues.keys()].filter((id) => !keptValues.has(id)));
+    }
+
+    for (const option of stored) {
+      if (keptOptions.has(option.id)) continue;
+      await deleteValues((option.values ?? []).map((v: any) => v.id));
+      await strapi.db.query(u.productOptionTranslation).deleteMany({ where: { option: option.id } });
+      await strapi.db.query(u.productOption).delete({ where: { id: option.id } });
+    }
+    return byKey;
+  };
+
+  /**
+   * Links each variant to its values and writes its composed text for the default locale and every
+   * translated locale (other locales' rows are removed). Without options the variants have no text.
+   */
+  const linkVariants = async (
+    variantIds: number[],
+    variants: ProductInput['variants'],
+    options: OptionInput[],
+    byKey: Map<string, { id: number; labels: Record<string, string> }>,
+    defaultLocale: string
+  ) => {
+    const u = uids();
+    const locales = options.length ? textLocales(options, defaultLocale) : [];
+    // One read for every variant: a product can have 2000, and an unchanged variant is not written.
+    const stored: any[] = variantIds.length
+      ? await strapi.db.query(u.variant).findMany({
+          where: { id: { $in: variantIds } },
+          populate: { optionValues: true, translations: true },
+        })
+      : [];
+    const storedById = new Map(stored.map((v) => [v.id, v]));
+    const q = strapi.db.query(u.variantTranslation);
+    for (let i = 0; i < variantIds.length; i += 1) {
+      const variantId = variantIds[i];
+      const row = storedById.get(variantId);
+      const values = (variants[i].optionValueKeys ?? []).map((key) => byKey.get(key)).filter(Boolean) as {
+        id: number;
+        labels: Record<string, string>;
+      }[];
+      const wanted = values.map((v) => v.id).sort((a, b) => a - b);
+      const linked = (row?.optionValues ?? []).map((v: any) => v.id).sort((a: number, b: number) => a - b);
+      if (wanted.join(',') !== linked.join(',')) {
+        await strapi.db
+          .query(u.variant)
+          .update({ where: { id: variantId }, data: { optionValues: { set: values.map((v) => v.id) } } });
+      }
+
+      const rows: { id: number; locale: string; option: string | null }[] = row?.translations ?? [];
+      for (const r of rows) {
+        if (!locales.includes(r.locale)) await q.delete({ where: { id: r.id } });
+      }
+      for (const locale of locales) {
+        const option = composeOptionText(values.map((v) => v.labels), locale, defaultLocale);
+        const existing = rows.find((r) => r.locale === locale);
+        if (!existing) await q.create({ data: { variant: variantId, locale, option } });
+        else if (existing.option !== option) await q.update({ where: { id: existing.id }, data: { option } });
+      }
+    }
+  };
+
   const save = async (
     productId: number | null,
     input: ProductInput,
@@ -263,6 +422,15 @@ const EcommerceProductService = ({ strapi }: { strapi: Core.Strapi }) => {
   ): Promise<number> => {
     const u = uids();
     const defaultLocale = await getDefaultLocale();
+
+    // A client that does not know options cannot overwrite a product that has some (its other errors
+    // would only be consequences of the missing options).
+    if (productId !== null && input.options === undefined && u.productOption) {
+      const stored = await strapi.db.query(u.productOption).count({ where: { product: { id: productId } } });
+      if (stored > 0) {
+        throw new EcommerceValidationError('Invalid product', [{ path: 'options', code: 'options_required' }]);
+      }
+    }
 
     const errorList: FieldError[] = validateProductInput(input, defaultLocale);
 
@@ -437,6 +605,8 @@ const EcommerceProductService = ({ strapi }: { strapi: Core.Strapi }) => {
         await strapi.db.query(u.variant).delete({ where: { id: old.id } });
       }
 
+      const withOptions = Array.isArray(input.options);
+      const variantIds: number[] = [];
       for (let i = 0; i < variants.length; i += 1) {
         const v = variants[i];
         // Stock is never written directly: it changes only through ledger movements.
@@ -492,7 +662,9 @@ const EcommerceProductService = ({ strapi }: { strapi: Core.Strapi }) => {
           }
         }
 
-        for (const [locale, vt] of Object.entries(v.translations ?? {})) {
+        variantIds.push(variantId);
+        // With options the text is composed after the loop; legacy payloads keep the typed text.
+        for (const [locale, vt] of Object.entries(withOptions ? {} : v.translations ?? {})) {
           if (isBlank(vt?.option)) {
             await deleteMatching(strapi.db.query(u.variantTranslation), { variant: variantId, locale });
             continue;
@@ -509,6 +681,11 @@ const EcommerceProductService = ({ strapi }: { strapi: Core.Strapi }) => {
             await strapi.db.query(u.variantTranslation).create({ data: tData });
           }
         }
+      }
+
+      if (withOptions) {
+        const labelsByKey = await syncOptions(ownerId, input.options as OptionInput[]);
+        await linkVariants(variantIds, variants, input.options as OptionInput[], labelsByKey, defaultLocale);
       }
 
       return ownerId;
@@ -596,7 +773,8 @@ const EcommerceProductService = ({ strapi }: { strapi: Core.Strapi }) => {
         populate: {
           translations: true,
           images: true,
-          variants: { populate: { translations: true, images: true } },
+          variants: { populate: { translations: true, images: true, optionValues: true } },
+          options: { populate: { translations: true, values: { populate: { translations: true } } } },
           category: true,
           tags: { populate: { translations: true } },
           collectionMembers: { populate: { collection: { populate: { translations: true } } } },
@@ -635,7 +813,43 @@ const EcommerceProductService = ({ strapi }: { strapi: Core.Strapi }) => {
         (a, b) => (a.position ?? 0) - (b.position ?? 0)
       );
       const usage = await orderUsage(p.id, vs.map((v) => v.id));
+
+      const byPosition = (a: any, b: any) => (a.position ?? 0) - (b.position ?? 0) || a.id - b.id;
+      const storedOptions: any[] = [...(p.options ?? [])].sort(byPosition);
+      const optionOfValue = new Map<number, number>();
+      // A value cannot be removed once one of its variants is in an order.
+      const orderedValues = new Set<number>();
+      for (const v of vs) {
+        if (!usage.variants.has(v.id)) continue;
+        for (const ov of v.optionValues ?? []) orderedValues.add(ov.id);
+      }
+      const textsOf = (rows: any[] | undefined, field: 'name' | 'label') =>
+        Object.fromEntries((rows ?? []).map((t: any) => [t.locale, { [field]: t[field] }]));
+      const options: ProductOptionDetail[] = storedOptions.map((o, i) => ({
+        key: `id-${o.id}`,
+        id: o.id,
+        translations: textsOf(o.translations, 'name') as Record<string, { name: string }>,
+        values: [...(o.values ?? [])].sort(byPosition).map((val: any) => {
+          optionOfValue.set(val.id, i);
+          return {
+            key: `id-${val.id}`,
+            id: val.id,
+            translations: textsOf(val.translations, 'label') as Record<string, { label: string }>,
+            deletable: !orderedValues.has(val.id),
+          };
+        }),
+      }));
+      const valueKeysOf = (v: any): string[] => {
+        const keys: string[] = new Array(options.length).fill('');
+        for (const ov of v.optionValues ?? []) {
+          const index = optionOfValue.get(ov.id);
+          if (index !== undefined) keys[index] = `id-${ov.id}`;
+        }
+        return keys.filter(Boolean).length === options.length ? keys : keys.filter(Boolean);
+      };
+
       return {
+        options,
         id: p.id,
         active: !!p.active,
         deletable: !usage.product,
@@ -663,6 +877,7 @@ const EcommerceProductService = ({ strapi }: { strapi: Core.Strapi }) => {
           translations: Object.fromEntries(
             (v.translations ?? []).map((t: any) => [t.locale, { option: t.option }])
           ),
+          optionValueKeys: valueKeysOf(v),
           images: sortImages(v.images),
         })),
       };
@@ -670,6 +885,31 @@ const EcommerceProductService = ({ strapi }: { strapi: Core.Strapi }) => {
 
     async create(input: ProductInput, actor = 'system'): Promise<{ id: number }> {
       return { id: await save(null, input, actor) };
+    },
+
+    /**
+     * Duplicates a product (see `duplicateProductInput`): an inactive "<name> (copy)" with the same
+     * texts, organization, options and variants (new SKUs, no stock), and copies of its images.
+     * Returns the copy's id.
+     */
+    async duplicate(id: number, actor = 'system'): Promise<{ id: number }> {
+      const u = uids();
+      const source = await this.get(id);
+      // Every copy SKU contains "-COPY": those in use are the only ones a new one can clash with.
+      const used: { sku: string }[] = await strapi.db
+        .query(u.variant)
+        .findMany({ where: { sku: { $containsi: '-copy' } }, select: ['sku'] });
+      const input = duplicateProductInput(source, new Set(used.map((r) => r.sku.toUpperCase())));
+      const copyId = await save(null, input, actor);
+
+      // Images after the save: their files are not part of the transaction.
+      const copy = await this.get(copyId);
+      await images().copyGallery({ productId: id }, { productId: copyId });
+      for (let i = 0; i < source.variants.length; i += 1) {
+        const target = copy.variants[i];
+        if (target) await images().copyGallery({ variantId: source.variants[i].id }, { variantId: target.id });
+      }
+      return { id: copyId };
     },
 
     /** `actor` is recorded on stock movements (e.g. `user:<id>`). */

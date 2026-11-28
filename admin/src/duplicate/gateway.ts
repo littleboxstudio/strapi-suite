@@ -14,6 +14,8 @@ export type DuplicateLocales = {
 
 export type DuplicateEcommerceCounts = {
   products: number;
+  optionNames: number;
+  optionValues: number;
   variants: number;
   categories: number;
   collections: number;

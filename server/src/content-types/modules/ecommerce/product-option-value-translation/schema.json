@@ -1,0 +1,41 @@
+{
+  "kind": "collectionType",
+  "collectionName": "ltb_st_module_ecommerce_product_option_value_translations",
+  "info": {
+    "singularName": "ltb-st-module-ecommerce-product-option-value-translation",
+    "pluralName": "ltb-st-module-ecommerce-product-option-value-translations",
+    "displayName": "Littlebox Strapi Suite - E-commerce Product Option Value Translation",
+    "description": "Model for managing Littlebox Strapi Suite E-commerce Product Option Value Translation"
+  },
+  "options": {
+    "draftAndPublish": false,
+    "comment": ""
+  },
+  "attributes": {
+    "value": {
+      "type": "relation",
+      "relation": "manyToOne",
+      "target": "plugin::littlebox-strapi-suite.ltb-st-module-ecommerce-product-option-value",
+      "inversedBy": "translations"
+    },
+    "locale": {
+      "type": "string",
+      "required": true
+    },
+    "label": {
+      "type": "string",
+      "required": true
+    }
+  },
+  "pluginOptions": {
+    "content-manager": {
+      "visible": false
+    },
+    "content-type-builder": {
+      "visible": false
+    },
+    "i18n": {
+      "localized": false
+    }
+  }
+}

@@ -10,6 +10,10 @@ import EcommerceProductSchema from './modules/ecommerce/product';
 import EcommerceProductTranslationSchema from './modules/ecommerce/product-translation';
 import EcommerceVariantSchema from './modules/ecommerce/variant';
 import EcommerceVariantTranslationSchema from './modules/ecommerce/variant-translation';
+import EcommerceProductOptionSchema from './modules/ecommerce/product-option';
+import EcommerceProductOptionTranslationSchema from './modules/ecommerce/product-option-translation';
+import EcommerceProductOptionValueSchema from './modules/ecommerce/product-option-value';
+import EcommerceProductOptionValueTranslationSchema from './modules/ecommerce/product-option-value-translation';
 import EcommerceImageSchema from './modules/ecommerce/image';
 import EcommerceIntegrationSchema from './modules/ecommerce/integration';
 import EcommerceStoreSettingSchema from './modules/ecommerce/store-setting';
@@ -66,6 +70,10 @@ export default {
   "ltb-st-module-ecommerce-product-translation": EcommerceProductTranslationSchema,
   "ltb-st-module-ecommerce-variant": EcommerceVariantSchema,
   "ltb-st-module-ecommerce-variant-translation": EcommerceVariantTranslationSchema,
+  "ltb-st-module-ecommerce-product-option": EcommerceProductOptionSchema,
+  "ltb-st-module-ecommerce-product-option-translation": EcommerceProductOptionTranslationSchema,
+  "ltb-st-module-ecommerce-product-option-value": EcommerceProductOptionValueSchema,
+  "ltb-st-module-ecommerce-product-option-value-translation": EcommerceProductOptionValueTranslationSchema,
   "ltb-st-module-ecommerce-image": EcommerceImageSchema,
   "ltb-st-module-ecommerce-integration": EcommerceIntegrationSchema,
   "ltb-st-module-ecommerce-store-setting": EcommerceStoreSettingSchema,

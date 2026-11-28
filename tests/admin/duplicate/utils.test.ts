@@ -133,17 +133,19 @@ describe('summary', () => {
       { uid: 'api::article.article', displayName: 'Article', count: 4 },
       { uid: 'api::page.page', displayName: 'Page', count: 3 },
     ],
-    ecommerce: { products: 2, variants: 5, categories: 1, collections: 0, tags: 3, emailTemplates: 1 },
+    ecommerce: { products: 2, optionNames: 2, optionValues: 4, variants: 5, categories: 1, collections: 0, tags: 3, emailTemplates: 1 },
   };
 
   it('adds up the contents and the e-commerce items', () => {
-    expect(summaryTotals(summary)).toEqual({ contents: 7, ecommerce: 12 });
+    expect(summaryTotals(summary)).toEqual({ contents: 7, ecommerce: 18 });
     expect(summaryTotals({ ...summary, ecommerce: undefined })).toEqual({ contents: 7, ecommerce: 0 });
   });
 
   it('lists the e-commerce counts in a fixed order', () => {
     expect(ecommerceRows(summary.ecommerce)).toEqual([
       { key: 'products', labelKey: 'duplicate.summary.ecommerce.products', count: 2 },
+      { key: 'optionNames', labelKey: 'duplicate.summary.ecommerce.optionNames', count: 2 },
+      { key: 'optionValues', labelKey: 'duplicate.summary.ecommerce.optionValues', count: 4 },
       { key: 'variants', labelKey: 'duplicate.summary.ecommerce.variants', count: 5 },
       { key: 'categories', labelKey: 'duplicate.summary.ecommerce.categories', count: 1 },
       { key: 'collections', labelKey: 'duplicate.summary.ecommerce.collections', count: 0 },

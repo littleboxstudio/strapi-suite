@@ -1,4 +1,5 @@
 import sanitizeHtml from 'sanitize-html';
+import { validateOptions, type OptionInput } from './productOptions';
 
 export type VariantInput = {
   id?: number;
@@ -23,7 +24,13 @@ export type VariantInput = {
   active: boolean;
   /** The "was" price in cents, shown struck through; when set it must be above `price`. */
   compareAtPrice?: number | null;
-  translations: Record<string, { option: string }>;
+  /**
+   * The variant's text per locale. Only read for a product without `options` in the payload (legacy
+   * clients); with `options`, the text is composed from the variant's values.
+   */
+  translations?: Record<string, { option: string }>;
+  /** One value key per option, in option order (see `OptionInput.values[].key`). */
+  optionValueKeys?: string[];
 };
 
 export type ProductInput = {
@@ -33,6 +40,11 @@ export type ProductInput = {
     { name: string; slug?: string; shortDescription?: string; description: string }
   >;
   variants: VariantInput[];
+  /**
+   * The product's options and values. Omitted = a client that does not know options (accepted only
+   * while the product has none); present (even empty) = variants are combinations of these values.
+   */
+  options?: OptionInput[];
   // Organization fields: omitted = unchanged on update (empty on create); null clears.
   categoryId?: number | null;
   tagIds?: number[];
@@ -58,6 +70,14 @@ export type FieldError = {
     | 'STOCK_CHANGED'
     | 'compare_at_not_above_price'
     | 'too_long'
+    | 'duplicate_option'
+    | 'duplicate_value'
+    | 'min_values'
+    | 'incomplete_combination'
+    | 'duplicate_combination'
+    | 'single_variant'
+    | 'too_many_variants'
+    | 'options_required'
     | 'unknown'
     | 'automated_collection'
     | 'too_many';
@@ -126,6 +146,8 @@ export function validateProductInput(input: ProductInput, defaultLocale: string)
   if (variants.length === 0) {
     errors.push({ path: 'variants', code: 'min_variants' });
   }
+  const withOptions = Array.isArray(input.options);
+  if (withOptions) errors.push(...validateOptions(input.options as OptionInput[], variants, defaultLocale));
 
   const seenSkus = new Set<string>();
   variants.forEach((v, i) => {
@@ -139,7 +161,7 @@ export function validateProductInput(input: ProductInput, defaultLocale: string)
       seenSkus.add(sku);
     }
 
-    if (isBlank(v.translations?.[defaultLocale]?.option)) {
+    if (!withOptions && isBlank(v.translations?.[defaultLocale]?.option)) {
       errors.push({ path: `${base}.translations.${defaultLocale}.option`, code: 'required' });
     }
 

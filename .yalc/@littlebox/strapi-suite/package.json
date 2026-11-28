@@ -1,5 +1,5 @@
 {
-  "version": "1.0.55",
+  "version": "1.0.57",
   "keywords": [
     "strapi",
     "strapi plugin",
@@ -101,5 +101,5 @@
     "node": ">=18.0.0 <=22.x.x",
     "npm": ">=6.0.0"
   },
-  "yalcSig": "e2b5ff82dbcb94474b42e369d0ab6a86"
+  "yalcSig": "e346746c1220afc3cbe07c26d65fe3f6"
 }

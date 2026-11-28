@@ -1,11 +1,10 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useIntl } from 'react-intl';
 import styled from 'styled-components';
 import {
   Box,
   Button,
   Flex,
-  IconButton,
   Table,
   Tbody,
   Td,
@@ -15,22 +14,24 @@ import {
   Typography,
   VisuallyHidden,
 } from '@strapi/design-system';
-import { Pencil, Trash } from '@strapi/icons';
 import ConfirmModal from '../../components/ConfirmModal';
 import { NoticeModal } from './NoticeModal';
 import { getTranslation } from '../../core/utils/getTranslation';
 import EmptyVariants from '../illustrations/EmptyVariants';
 import { formatCents } from '../utils/money';
-import { hasErrorsUnder, type ErrorMap, type FormVariant } from '../utils/productForm';
+import { hasErrorsUnder, type ErrorMap, type FormOption, type FormVariant } from '../utils/productForm';
+import ListPagination from './ListPagination';
+import { firstErrorPage } from '../utils/productOptions';
 import { ToneBadge } from './orders/StatusBadges';
 import { coverImage } from '../utils/gallery';
 
 type Props = {
   variants: FormVariant[];
+  /** The product's options: one column each, the cell showing the variant's value. */
+  options: FormOption[];
   locale: string;
   defaultLocale: string;
   errors: ErrorMap;
-  onAdd: () => void;
   onEdit: (index: number) => void;
   onRemove: (index: number) => void;
   /** Disables add/edit/remove (e.g. while an AI translation is writing into the form). */
@@ -38,6 +39,8 @@ type Props = {
 };
 
 const THUMBNAIL_SIZE = 36;
+/** Rows per page: a product can have up to 2000 variants. */
+const PAGE_SIZE = 50;
 
 const VariantRow = styled(Tr)<{ $invalid: boolean }>`
   box-shadow: ${({ theme, $invalid }) =>
@@ -46,10 +49,10 @@ const VariantRow = styled(Tr)<{ $invalid: boolean }>`
 
 const VariantsTable = ({
   variants,
+  options,
   locale,
   defaultLocale,
   errors,
-  onAdd,
   onEdit,
   onRemove,
   disabled = false,
@@ -60,6 +63,17 @@ const VariantsTable = ({
   const [confirmIndex, setConfirmIndex] = useState<number | null>(null);
   /** A saved variant that is in some order: it can only be deactivated. */
   const [blockedOpen, setBlockedOpen] = useState(false);
+  const [page, setPage] = useState(1);
+  const pageCount = Math.max(1, Math.ceil(variants.length / PAGE_SIZE));
+  // Removing rows can leave the current page empty.
+  useEffect(() => {
+    if (page > pageCount) setPage(pageCount);
+  }, [page, pageCount]);
+  // When a save reports row errors, show the page of the first one (it may be page 25).
+  useEffect(() => {
+    const target = firstErrorPage(errors, PAGE_SIZE);
+    if (target !== null) setPage(target);
+  }, [errors]);
 
   if (variants.length === 0) {
     return (
@@ -68,37 +82,40 @@ const VariantsTable = ({
         <Typography variant="omega" textColor="neutral600">
           {t('ecommerce.product.variants.empty')}
         </Typography>
-        <Button variant="secondary" onClick={onAdd} disabled={disabled}>
-          {t('ecommerce.product.variants.add')}
-        </Button>
       </Flex>
     );
   }
 
-  const optionLabel = (v: FormVariant) => {
-    const option = v.translations[locale]?.option;
-    if (option) return <Typography textColor="neutral800">{option}</Typography>;
-    // Falls back to the default locale, like the storefront does.
+  /** A name or label in the locale; the default-locale one (grey, italic) when blank. */
+  const localized = (texts: Record<string, any>, field: 'name' | 'label', strong = false) => {
+    const own = texts[locale]?.[field];
+    if (own) return <Typography textColor="neutral800" variant={strong ? 'sigma' : undefined}>{own}</Typography>;
     return (
-      <Typography textColor="neutral500" fontStyle="italic">
-        {v.translations[defaultLocale]?.option ?? ''}
+      <Typography textColor="neutral500" fontStyle="italic" variant={strong ? 'sigma' : undefined}>
+        {texts[defaultLocale]?.[field] ?? ''}
       </Typography>
     );
   };
+  const valueCell = (v: FormVariant, optionIndex: number) => {
+    const key = v.optionValueKeys?.[optionIndex];
+    const value = options[optionIndex]?.values.find((x) => x.key === key);
+    return value ? localized(value.translations, 'label') : null;
+  };
+
+  const first = (page - 1) * PAGE_SIZE;
+  const rows = variants.slice(first, first + PAGE_SIZE);
 
   return (
     <Flex direction="column" alignItems="stretch" gap={3}>
-      <Table colCount={8} rowCount={variants.length}>
+      <Table colCount={7 + options.length} rowCount={variants.length}>
         <Thead>
           <Tr>
             <Th>
               <VisuallyHidden>{t('ecommerce.product.variants.table.image')}</VisuallyHidden>
             </Th>
-            <Th>
-              <Typography variant="sigma">
-                {t('ecommerce.product.variants.table.option')}
-              </Typography>
-            </Th>
+            {options.map((o) => (
+              <Th key={o.key}>{localized(o.translations, 'name', true)}</Th>
+            ))}
             <Th>
               <Typography variant="sigma">{t('ecommerce.product.variants.table.sku')}</Typography>
             </Th>
@@ -122,7 +139,8 @@ const VariantsTable = ({
           </Tr>
         </Thead>
         <Tbody>
-          {variants.map((v, index) => {
+          {rows.map((v, row) => {
+            const index = first + row;
             const invalid = hasErrorsUnder(errors, `variants.${index}`);
             return (
               <VariantRow key={v.key} $invalid={invalid} aria-invalid={invalid || undefined}>
@@ -143,7 +161,9 @@ const VariantsTable = ({
                     />
                   )}
                 </Td>
-                <Td>{optionLabel(v)}</Td>
+                {options.map((o, i) => (
+                  <Td key={o.key}>{valueCell(v, i)}</Td>
+                ))}
                 <Td>
                   <Typography
                     textColor={errors[`variants.${index}.sku`] ? 'danger600' : 'neutral800'}
@@ -191,25 +211,20 @@ const VariantsTable = ({
                   )}
                 </Td>
                 <Td>
-                  <Flex gap={1} justifyContent="flex-end">
-                    <IconButton
-                      label={t('ecommerce.product.variants.edit')}
-                      variant="ghost"
-                      onClick={() => onEdit(index)}
-                      disabled={disabled}
-                    >
-                      <Pencil />
-                    </IconButton>
-                    <IconButton
-                      label={t('ecommerce.product.variants.remove')}
-                      variant="ghost"
+                  <Flex gap={2} justifyContent="flex-end">
+                    <Button size="S" variant="tertiary" onClick={() => onEdit(index)} disabled={disabled}>
+                      {t('ecommerce.product.variants.edit')}
+                    </Button>
+                    <Button
+                      size="S"
+                      variant="danger-light"
                       onClick={() =>
                         v.deletable === false ? setBlockedOpen(true) : setConfirmIndex(index)
                       }
                       disabled={disabled}
                     >
-                      <Trash />
-                    </IconButton>
+                      {t('ecommerce.product.options.delete')}
+                    </Button>
                   </Flex>
                 </Td>
               </VariantRow>
@@ -217,10 +232,8 @@ const VariantsTable = ({
           })}
         </Tbody>
       </Table>
-      <Flex justifyContent="flex-start">
-        <Button variant="secondary" onClick={onAdd} disabled={disabled}>
-          {t('ecommerce.product.variants.add')}
-        </Button>
+      <Flex justifyContent="flex-end" alignItems="center" gap={3} wrap="wrap">
+        <ListPagination page={Math.min(page, pageCount)} pageCount={pageCount} onChange={setPage} />
       </Flex>
       <NoticeModal
         open={blockedOpen}

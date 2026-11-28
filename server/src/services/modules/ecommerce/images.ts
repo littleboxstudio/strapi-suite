@@ -1,4 +1,6 @@
 import crypto from 'crypto';
+import { readFile } from 'fs/promises';
+import path from 'path';
 import { Readable } from 'stream';
 import type { Core } from '@strapi/strapi';
 import { PLUGIN_ID, LtbConfigs } from '../../../config';
@@ -61,6 +63,19 @@ const EcommerceImageService = ({ strapi }: { strapi: Core.Strapi }) => {
       url: record.url,
       provider_metadata: record.providerMetadata,
     });
+
+  /** A stored file's bytes: fetched when its URL is absolute, else read from the public folder. */
+  const readStored = async (url: string): Promise<Buffer> => {
+    if (/^https?:\/\//i.test(url)) {
+      const res = await fetch(url);
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      return Buffer.from(await res.arrayBuffer());
+    }
+    const publicDir: string = (strapi as any).dirs?.static?.public ?? path.join(process.cwd(), 'public');
+    const file = path.resolve(publicDir, url.replace(/^\/+/, ''));
+    if (!file.startsWith(path.resolve(publicDir) + path.sep)) throw new Error('outside the public folder');
+    return readFile(file);
+  };
 
   const ownerWhere = (owner: ImageOwner) =>
     owner.variantId ? { variant: owner.variantId } : { product: owner.productId };
@@ -222,6 +237,63 @@ const EcommerceImageService = ({ strapi }: { strapi: Core.Strapi }) => {
     },
 
     /** Deletes the image; deleting the gallery's cover makes the first remaining image the cover. */
+    /**
+     * Copies a gallery into another owner (a duplicated product or variant): every image gets a new
+     * file in the upload provider, so deleting one copy never deletes the other's file. Same order,
+     * cover and names. An image whose file cannot be read is skipped (logged). Returns the count.
+     */
+    async copyGallery(from: ImageOwner, to: ImageOwner): Promise<number> {
+      const records: any[] = sortGallery(
+        await strapi.db.query(imageUid()).findMany({ where: ownerWhere(from) })
+      );
+      const providerName: string =
+        (strapi.config.get('plugin::upload') as any)?.provider || 'local';
+      let copied = 0;
+      for (const record of records) {
+        let buffer: Buffer;
+        try {
+          buffer = await readStored(record.url);
+        } catch (err) {
+          strapi.log?.warn(`[ecommerce] could not copy image ${record.hash}${record.ext}: ${String(err)}`);
+          continue;
+        }
+        const base = String(record.hash ?? '').replace(/_[0-9a-f]+$/, '') || 'image';
+        const hash = `${base}_${crypto.randomBytes(5).toString('hex')}`;
+        const file: any = {
+          name: record.name,
+          hash,
+          ext: record.ext,
+          mime: record.mime,
+          size: Math.round(((record.sizeBytes ?? buffer.length) / 1024) * 100) / 100,
+          width: record.width,
+          height: record.height,
+          buffer,
+          getStream: () => Readable.from(buffer),
+        };
+        await provider().upload(file);
+        await strapi.db.query(imageUid()).create({
+          data: {
+            ...(to.productId ? { product: to.productId } : {}),
+            ...(to.variantId ? { variant: to.variantId } : {}),
+            position: record.position,
+            cover: !!record.cover,
+            name: record.name,
+            width: record.width,
+            height: record.height,
+            sizeBytes: record.sizeBytes,
+            mime: record.mime,
+            ext: record.ext,
+            hash,
+            url: file.url,
+            provider: providerName,
+            providerMetadata: file.provider_metadata ?? null,
+          },
+        });
+        copied += 1;
+      }
+      return copied;
+    },
+
     async remove(imageId: number): Promise<void> {
       const record = await strapi.db.query(imageUid()).findOne({
         where: { id: imageId },

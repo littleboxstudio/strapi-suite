@@ -83,6 +83,8 @@ export function summaryTotals(summary: DuplicateSummary): { contents: number; ec
 
 const ECOMMERCE_KEYS: (keyof DuplicateEcommerceCounts)[] = [
   'products',
+  'optionNames',
+  'optionValues',
   'variants',
   'categories',
   'collections',

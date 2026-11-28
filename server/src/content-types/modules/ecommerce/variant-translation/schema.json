@@ -23,8 +23,7 @@
       "required": true
     },
     "option": {
-      "type": "string",
-      "required": true
+      "type": "string"
     }
   },
   "pluginOptions": {

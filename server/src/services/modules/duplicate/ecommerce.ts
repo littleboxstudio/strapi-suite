@@ -14,6 +14,7 @@ import {
 } from '../ecommerce/domain/catalog';
 import { applyTranslation, decodeEntities, splitTemplate, translationStrings } from './domain/emailTemplateText';
 import { fieldMaxLength } from '../../../utils/fieldMaxLength';
+import { composeOptionText } from '../ecommerce/domain/productOptions';
 
 export type ItemOutcome = {
   outcome: 'duplicated' | 'replaced' | 'skipped';
@@ -50,6 +51,10 @@ export type EcommerceContext = {
 
 export type EcommerceCounts = {
   products: number;
+  /** Product option names (Size, Colour…). */
+  optionNames: number;
+  /** Product option value labels (S, M, Black…). */
+  optionValues: number;
   variants: number;
   categories: number;
   collections: number;
@@ -88,6 +93,25 @@ const kinds = (strapi: Core.Strapi): Kind[] => {
       nameField: 'name',
       html: ['description'],
       slugFallback: 'product',
+    },
+    // Before the variants: their text is composed from the translated labels.
+    {
+      key: 'optionNames',
+      owner: u.productOption,
+      translation: u.productOptionTranslation,
+      rel: 'option',
+      fields: ['name'],
+      nameField: 'name',
+      html: [],
+    },
+    {
+      key: 'optionValues',
+      owner: u.productOptionValue,
+      translation: u.productOptionValueTranslation,
+      rel: 'value',
+      fields: ['label'],
+      nameField: 'label',
+      html: [],
     },
     {
       key: 'variants',
@@ -149,6 +173,34 @@ export async function countEcommerce(strapi: Core.Strapi, source: string): Promi
   return counts;
 }
 
+/**
+ * The text of a variant with option values, in the target locale (the source-locale label when the
+ * target one is missing, then counted untranslated); null for a variant without values.
+ */
+async function composedVariantText(
+  strapi: Core.Strapi,
+  variantId: number,
+  ctx: EcommerceContext
+): Promise<{ text: string; untranslated: boolean } | null> {
+  const config: LtbConfigs = strapi.config.get(`plugin::${PLUGIN_ID}`);
+  const u = config.uuid.modules.ecommerce;
+  if (!u.productOptionValue) return null;
+  const variant: any = await strapi.db.query(u.variant as any).findOne({
+    where: { id: variantId },
+    populate: { optionValues: { populate: { translations: true, option: true } } },
+  });
+  const values: any[] = variant?.optionValues ?? [];
+  if (!values.length) return null;
+  const sorted = [...values].sort(
+    (a, b) => (a.option?.position ?? 0) - (b.option?.position ?? 0) || (a.option?.id ?? 0) - (b.option?.id ?? 0)
+  );
+  const labels = sorted.map((value) =>
+    Object.fromEntries((value.translations ?? []).map((t: any) => [t.locale, t.label ?? '']))
+  );
+  const untranslated = labels.some((byLocale) => !String(byLocale[ctx.target] ?? '').trim());
+  return { text: composeOptionText(labels, ctx.target, ctx.source), untranslated };
+}
+
 function translationItems(strapi: Core.Strapi, kind: Kind, owners: any[], ctx: EcommerceContext): EcommerceItem[] {
   const rowsOf = (owner: any): any[] => (Array.isArray(owner.translations) ? owner.translations : []);
 
@@ -165,6 +217,19 @@ function translationItems(strapi: Core.Strapi, kind: Kind, owners: any[], ctx: E
         // Read now, not when the items were listed: the content part of the run may take minutes,
         // and a translation saved meanwhile must be replaced or skipped, never created twice.
         const target = await query.findOne({ where: { [kind.rel]: owner.id, locale: ctx.target } });
+
+        // A variant of a product with options: its text is its values' labels in the target locale
+        // (duplicated just before), composed like a save does, never translated as a whole. It is
+        // derived data, so it is recomposed even with "skip" (the labels may have just changed).
+        if (kind.key === 'variants') {
+          const composed = await composedVariantText(strapi, owner.id, ctx);
+          if (composed) {
+            const data = { locale: ctx.target, variant: owner.id, option: composed.text };
+            if (target) await query.update({ where: { id: target.id }, data });
+            else await query.create({ data });
+            return { outcome: target ? 'replaced' : 'duplicated', untranslated: composed.untranslated };
+          }
+        }
         if (target && ctx.existing === 'skip') return { outcome: 'skipped', untranslated: false };
 
         const strings: Record<string, string> = {};

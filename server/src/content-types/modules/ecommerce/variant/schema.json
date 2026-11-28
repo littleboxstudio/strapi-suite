@@ -78,6 +78,12 @@
       "relation": "oneToMany",
       "target": "plugin::littlebox-strapi-suite.ltb-st-module-ecommerce-image",
       "mappedBy": "variant"
+    },
+    "optionValues": {
+      "type": "relation",
+      "relation": "manyToMany",
+      "target": "plugin::littlebox-strapi-suite.ltb-st-module-ecommerce-product-option-value",
+      "inversedBy": "variants"
     }
   },
   "pluginOptions": {

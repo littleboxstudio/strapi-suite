@@ -23,6 +23,7 @@ import FetchProduct from '../usecases/fetchProduct';
 import SaveProduct from '../usecases/saveProduct';
 import DeleteProduct from '../usecases/deleteProduct';
 import SetProductActive from '../usecases/setProductActive';
+import DuplicateProduct from '../usecases/duplicateProduct';
 import ConfirmModal from '../../components/ConfirmModal';
 import { NoticeModal } from '../components/NoticeModal';
 import { ActionConfirmModal } from '../components/ActionConfirmModal';
@@ -34,6 +35,18 @@ import { VariantsTable } from '../components/VariantsTable';
 import { VariantModal } from '../components/VariantModal';
 import { Gallery } from '../components/Gallery';
 import { ProductOrganizationSection } from '../components/products/ProductOrganizationSection';
+import { ProductOptionsSection } from '../components/products/ProductOptionsSection';
+import { OptionModal } from '../components/products/OptionModal';
+import {
+  MAX_VARIANTS,
+  applyOptionEdit,
+  combinationKey,
+  generateVariants,
+  missingCombinations,
+  optionRemovalBlocked,
+  removeOptionWithVariants,
+  variantsUsing,
+} from '../utils/productOptions';
 import {
   applyTranslations,
   buildProductInput,
@@ -47,6 +60,7 @@ import {
   toErrorMap,
   validateProductForm,
   type ErrorMap,
+  type FormOption,
   type FormVariant,
   type ProductForm,
   type OrganizationField,
@@ -57,6 +71,26 @@ import type { EcommerceLocales, ImageRecord, ProductDetail } from '../types';
 import { ToneBadge } from '../components/orders/StatusBadges';
 
 type ModalState = { index: number | null; newKey: string };
+
+/** An option about to be removed with the variants it would duplicate, or blocked by an order. */
+type OptionRemoval = { index: number; name: string; skus: string[]; blocked: boolean };
+
+/** The server errors of option `index`, as the option modal names them (`name`, `values.<j>`). */
+const optionErrors = (errors: ErrorMap, index: number): ErrorMap => {
+  const out: ErrorMap = {};
+  const base = `options.${index}.`;
+  for (const [path, code] of Object.entries(errors)) {
+    if (!path.startsWith(base)) continue;
+    const rest = path.slice(base.length);
+    if (/^translations\.[^.]+\.name$/.test(rest)) out.name = code;
+    else if (rest === 'values') out.values = code;
+    else {
+      const m = /^values\.(\d+)\./.exec(rest);
+      if (m) out[`values.${m[1]}`] = code;
+    }
+  }
+  return out;
+};
 
 const Section = ({
   title,
@@ -100,6 +134,9 @@ const ProductEditPage = () => {
   const [saving, setSaving] = useState(false);
   const [translating, setTranslating] = useState(false);
   const [modal, setModal] = useState<ModalState | null>(null);
+  /** The option modal: an option's index, or null for a new one. */
+  const [optionModal, setOptionModal] = useState<{ index: number | null } | null>(null);
+  const [optionRemoval, setOptionRemoval] = useState<OptionRemoval | null>(null);
   /** False once the product is in some order: it can only be deactivated. */
   const [deletable, setDeletable] = useState(true);
   const [deleteDialog, setDeleteDialog] = useState<'confirm' | 'blocked' | null>(null);
@@ -107,6 +144,8 @@ const ProductEditPage = () => {
   const [toggling, setToggling] = useState(false);
   /** Disable/Enable asks for confirmation first. */
   const [confirmToggle, setConfirmToggle] = useState(false);
+  const [confirmDuplicate, setConfirmDuplicate] = useState(false);
+  const [duplicating, setDuplicating] = useState(false);
   const newKeyCounter = useRef(0);
 
   const codes = info?.locales.map((l) => l.code) ?? [];
@@ -296,6 +335,22 @@ const ProductEditPage = () => {
     }
   };
 
+  /** Copies the saved product on the server and opens the copy. */
+  const duplicateProduct = async () => {
+    if (productId === undefined || duplicating) return;
+    setConfirmDuplicate(false);
+    setDuplicating(true);
+    try {
+      const { id } = await new DuplicateProduct().execute(productId);
+      toggleNotification({ type: 'success', message: t('ecommerce.product.duplicated') });
+      navigate(`${basePath}/${id}`);
+    } catch {
+      toggleNotification({ type: 'danger', message: t('ecommerce.product.duplicateError') });
+    } finally {
+      setDuplicating(false);
+    }
+  };
+
   const askDelete = () => setDeleteDialog(deletable ? 'confirm' : 'blocked');
 
   const deleteProduct = async () => {
@@ -340,6 +395,62 @@ const ProductEditPage = () => {
     } finally {
       setTranslating(false);
     }
+  };
+
+  const defaultLocaleOf = () => info?.defaultLocale ?? '';
+
+  const mintKey = () => {
+    newKeyCounter.current += 1;
+    return `new-${newKeyCounter.current}`;
+  };
+
+  /** Option edits; a reorder also reorders every variant's value keys. */
+  const changeOptions = (next: FormOption[]) =>
+    setForm((f) => {
+      if (!f) return f;
+      const oldIndex = new Map(f.options.map((o, i) => [o.key, i]));
+      const reordered = next.some((o, i) => oldIndex.get(o.key) !== i);
+      const variants = reordered
+        ? f.variants.map((v) => ({
+            ...v,
+            optionValueKeys: next.map((o) => v.optionValueKeys?.[oldIndex.get(o.key) ?? -1] ?? ''),
+          }))
+        : f.variants;
+      return { ...f, options: next, variants };
+    });
+
+  /** The option modal's Confirm: added, or replaced (the variants of its deleted values go). */
+  const saveOption = (option: FormOption) => {
+    if (!optionModal) return;
+    const index = optionModal.index;
+    setForm((f) => (f ? applyOptionEdit(f, index, option).form : f));
+    // Variant rows may shift, so per-variant server errors no longer point at the right rows.
+    clearErrors((p) => p.startsWith('variants') || p.startsWith('options'));
+    setOptionModal(null);
+  };
+
+  const askRemoveOption = (index: number) => {
+    if (!form) return;
+    const option = form.options[index];
+    if (!option) return;
+    setOptionRemoval({
+      index,
+      name: option.translations[activeLocale]?.name?.trim() || option.translations[defaultLocaleOf()]?.name || '',
+      skus: removeOptionWithVariants(form, index).removedVariants.map((v) => v.sku),
+      blocked: optionRemovalBlocked(form, index),
+    });
+  };
+
+  const confirmRemoveOption = () => {
+    if (!optionRemoval) return;
+    setForm((f) => (f ? removeOptionWithVariants(f, optionRemoval.index).form : f));
+    clearErrors((p) => p.startsWith('variants') || p.startsWith('options'));
+    setOptionRemoval(null);
+  };
+
+  const generate = () => {
+    setForm((f) => (f ? { ...f, variants: generateVariants(f, defaultLocaleOf(), mintKey) } : f));
+    clearErrors((p) => p === 'variants');
   };
 
   const openNewVariant = () => {
@@ -431,7 +542,28 @@ const ProductEditPage = () => {
         <Button variant="secondary" onClick={save} loading={saving} disabled={translating || deleting}>
           {t('ecommerce.product.save')}
         </Button>
+        {productId !== undefined && (
+          <Button
+            variant="secondary"
+            onClick={() => setConfirmDuplicate(true)}
+            loading={duplicating}
+            disabled={saving || translating || deleting || toggling}
+          >
+            {t('ecommerce.product.duplicate')}
+          </Button>
+        )}
       </HeaderActions>
+
+      <ActionConfirmModal
+        open={confirmDuplicate}
+        title={t('ecommerce.product.duplicateConfirm.title')}
+        text={t('ecommerce.product.duplicateConfirm.text')}
+        confirmLabel={t('ecommerce.product.duplicate')}
+        cancelLabel={t('ecommerce.product.deleteConfirm.cancel')}
+        confirmVariant="default"
+        onCancel={() => setConfirmDuplicate(false)}
+        onConfirm={duplicateProduct}
+      />
 
       <ActionConfirmModal
         open={confirmToggle}
@@ -565,7 +697,57 @@ const ProductEditPage = () => {
         )}
       </Section>
 
-      <Section title={t('ecommerce.product.variants')}>
+      <Section
+        title={t('ecommerce.product.options')}
+        actions={
+          <Button variant="secondary" disabled={translating || saving} onClick={() => setOptionModal({ index: null })}>
+            {t('ecommerce.product.options.add')}
+          </Button>
+        }
+      >
+        <ProductOptionsSection
+          options={form.options}
+          locale={activeLocale}
+          defaultLocale={defaultLocale}
+          errors={errors}
+          onReorder={changeOptions}
+          onEdit={(index) => setOptionModal({ index })}
+          onRemove={askRemoveOption}
+          disabled={translating || saving}
+        />
+      </Section>
+
+      <Section
+        title={t('ecommerce.product.variants')}
+        actions={
+          <Flex gap={2} wrap="wrap">
+            <Button
+              variant="secondary"
+              onClick={openNewVariant}
+              disabled={
+                translating ||
+                form.variants.length >= MAX_VARIANTS ||
+                (form.options.length === 0 && form.variants.length > 0)
+              }
+            >
+              {t('ecommerce.product.variants.add')}
+            </Button>
+            {form.options.length > 0 && (
+              <Button
+                variant="secondary"
+                onClick={generate}
+                disabled={
+                  translating ||
+                  form.variants.length >= MAX_VARIANTS ||
+                  missingCombinations(form.options, form.variants, 1).length === 0
+                }
+              >
+                {t('ecommerce.product.variants.generate')}
+              </Button>
+            )}
+          </Flex>
+        }
+      >
         {errors.variants && (
           <Typography variant="omega" textColor="danger600" role="alert">
             {t(`ecommerce.product.errors.${errors.variants}`)}
@@ -573,10 +755,10 @@ const ProductEditPage = () => {
         )}
         <VariantsTable
           variants={form.variants}
+          options={form.options}
           locale={activeLocale}
           defaultLocale={defaultLocale}
           errors={errors}
-          onAdd={openNewVariant}
           onEdit={(index) => setModal({ index, newKey: form.variants[index].key })}
           onRemove={removeVariant}
           disabled={translating}
@@ -587,7 +769,14 @@ const ProductEditPage = () => {
         <VariantModal
           variant={modal.index === null ? null : form.variants[modal.index]}
           newKey={modal.newKey}
-          locales={locales}
+          options={form.options}
+          takenCombinations={
+            new Set(
+              form.variants
+                .filter((_, i) => i !== modal.index)
+                .map((v) => combinationKey(v.optionValueKeys ?? []))
+            )
+          }
           defaultLocale={defaultLocale}
           initialLocale={activeLocale}
           serverErrors={modal.index === null ? {} : scopedErrors(errors, `variants.${modal.index}`)}
@@ -597,6 +786,53 @@ const ProductEditPage = () => {
           onActiveChange={setVariantActive}
         />
       )}
+
+      {optionModal && (
+        <OptionModal
+          option={optionModal.index === null ? null : form.options[optionModal.index]}
+          newKey={mintKey}
+          others={form.options.filter((_, i) => i !== optionModal.index)}
+          locales={locales}
+          defaultLocale={defaultLocale}
+          initialLocale={activeLocale}
+          serverErrors={optionModal.index === null ? {} : optionErrors(errors, optionModal.index)}
+          variantsUsing={(valueKey) =>
+            optionModal.index === null ? [] : variantsUsing(form, optionModal.index, valueKey)
+          }
+          onClose={() => setOptionModal(null)}
+          onConfirm={saveOption}
+        />
+      )}
+
+      <NoticeModal
+        open={!!optionRemoval?.blocked}
+        title={t('ecommerce.product.options.removeOptionBlocked.title')}
+        text={t('ecommerce.product.options.removeOptionBlocked.text', { name: optionRemoval?.name ?? '' })}
+        okLabel={t('ecommerce.product.ok')}
+        onClose={() => setOptionRemoval(null)}
+      />
+      <ConfirmModal
+        open={!!optionRemoval && !optionRemoval.blocked}
+        title={t('ecommerce.product.options.removeOptionConfirm.title', { name: optionRemoval?.name ?? '' })}
+        text={
+          optionRemoval?.skus.length
+            ? t('ecommerce.product.options.removeOptionConfirm.text', {
+                count: optionRemoval.skus.length,
+                skus:
+                  optionRemoval.skus.slice(0, 10).join(', ') + (optionRemoval.skus.length > 10 ? '…' : ''),
+              })
+            : t('ecommerce.product.options.removeOptionConfirm.noVariants')
+        }
+        confirm={{
+          variant: 'danger-light',
+          button: t('ecommerce.product.options.delete'),
+          action: confirmRemoveOption,
+        }}
+        cancel={{
+          button: t('ecommerce.product.variants.removeConfirm.cancel'),
+          action: () => setOptionRemoval(null),
+        }}
+      />
     </Flex>
   );
 };

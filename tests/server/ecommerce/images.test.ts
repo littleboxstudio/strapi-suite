@@ -37,7 +37,7 @@ function build(providerOverrides: any = {}, existing: any[] = []) {
       ),
     },
   };
-  return { service: EcommerceImageService({ strapi }), provider, imageQuery, query };
+  return { service: EcommerceImageService({ strapi }), provider, imageQuery, query, strapi };
 }
 
 const png = () =>
@@ -221,5 +221,61 @@ describe('EcommerceImageService', () => {
       ).rejects.toThrow('INVALID_IMAGE');
       expect(provider.upload).not.toHaveBeenCalled();
     });
+  });
+});
+
+describe('copyGallery', () => {
+  const stored = (over: any = {}) => ({
+    id: 5, position: 1, cover: true, name: 'shirt.webp', width: 10, height: 20, sizeBytes: 3,
+    mime: 'image/webp', ext: '.webp', hash: 'shirt_aaaa', url: 'https://cdn.test/shirt_aaaa.webp',
+    provider: 'aws-s3', providerMetadata: null, ...over,
+  });
+
+  it('uploads a new file for each image and creates its row in the other gallery', async () => {
+    const fetchMock = vi.fn(async () => new Response(Buffer.from('img')));
+    vi.stubGlobal('fetch', fetchMock);
+    try {
+      const { service, provider, imageQuery } = build({}, [
+        stored({ id: 6, position: 2, cover: false, hash: 'back_bbbb', name: 'back.webp', url: 'https://cdn.test/back_bbbb.webp' }),
+        stored(),
+      ]);
+      const copied = await service.copyGallery({ productId: 1 }, { productId: 2 });
+      expect(copied).toBe(2);
+      expect(fetchMock).toHaveBeenCalledWith('https://cdn.test/shirt_aaaa.webp');
+      expect(provider.upload).toHaveBeenCalledTimes(2);
+      const first = provider.upload.mock.calls[0][0];
+      expect(first.hash).toMatch(/^shirt_[0-9a-f]{10}$/);
+      expect(first.ext).toBe('.webp');
+      expect(first.buffer.toString()).toBe('img');
+      const rows = imageQuery.create.mock.calls.map((c: any) => c[0].data);
+      expect(rows.map((r: any) => [r.product, r.position, r.cover, r.name])).toEqual([
+        [2, 1, true, 'shirt.webp'],
+        [2, 2, false, 'back.webp'],
+      ]);
+      expect(rows[0].hash).toBe(first.hash);
+      expect(rows[0].url).toBe(`/uploads/${first.hash}.webp`);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it('reads a local file from the public folder and skips an image it cannot read', async () => {
+    const fs = await import('fs/promises');
+    const os = await import('os');
+    const path = await import('path');
+    const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'ltb-img-'));
+    await fs.mkdir(path.join(dir, 'uploads'));
+    await fs.writeFile(path.join(dir, 'uploads', 'shirt_aaaa.webp'), 'local');
+    const { service, provider, imageQuery, strapi } = build({}, [
+      stored({ url: '/uploads/shirt_aaaa.webp', provider: 'local' }),
+      stored({ id: 6, position: 2, cover: false, url: '/uploads/missing.webp', provider: 'local' }),
+    ]) as any;
+    strapi.dirs = { static: { public: dir } };
+    strapi.log = { warn: vi.fn() };
+    const copied = await service.copyGallery({ variantId: 1 }, { variantId: 9 });
+    expect(copied).toBe(1);
+    expect(provider.upload.mock.calls[0][0].buffer.toString()).toBe('local');
+    expect(imageQuery.create.mock.calls[0][0].data.variant).toBe(9);
+    expect(strapi.log.warn).toHaveBeenCalledTimes(1);
   });
 });

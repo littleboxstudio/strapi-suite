@@ -16,6 +16,10 @@ const EU = {
   productTranslation: `${E}product-translation`,
   variant: `${E}variant`,
   variantTranslation: `${E}variant-translation`,
+  productOption: `${E}product-option`,
+  productOptionTranslation: `${E}product-option-translation`,
+  productOptionValue: `${E}product-option-value`,
+  productOptionValueTranslation: `${E}product-option-value-translation`,
   category: `${E}product-category`,
   categoryTranslation: `${E}product-category-translation`,
   tag: `${E}product-tag`,
@@ -41,7 +45,16 @@ const page = (over: any = {}) => ({
 const setup = () => {
   const db = createFakeDb([SETTING, SLUG, ATTR, RUN, ...Object.values(EU)], {
     [EU.product]: { translations: [EU.productTranslation, 'product'] },
-    [EU.variant]: { translations: [EU.variantTranslation, 'variant'] },
+    [EU.variant]: {
+      translations: [EU.variantTranslation, 'variant'],
+      optionValues: [EU.productOptionValue, 'variant_option_values', 'manyToMany'],
+    },
+    [EU.productOption]: { translations: [EU.productOptionTranslation, 'option'], values: [EU.productOptionValue, 'option'] },
+    [EU.productOptionValue]: {
+      option: [EU.productOption, 'option', 'manyToOne'],
+      translations: [EU.productOptionValueTranslation, 'value'],
+      variants: [EU.variant, 'variant_option_values', 'manyToMany'],
+    },
     [EU.category]: { translations: [EU.categoryTranslation, 'category'] },
     [EU.tag]: { translations: [EU.tagTranslation, 'tag'] },
     [EU.collection]: { translations: [EU.collectionTranslation, 'collection'] },
@@ -559,7 +572,16 @@ describe('DuplicateService — summary', () => {
     t.db.tables[SETTING].push({ id: 1, module: 'ecommerce', property: 'active', value: 'true' });
     const summary = await t.svc.summary('pt', true);
     expect(summary.aiAvailable).toBe(false);
-    expect(summary.ecommerce).toEqual({ products: 1, variants: 0, categories: 0, collections: 0, tags: 1, emailTemplates: 1 });
+    expect(summary.ecommerce).toEqual({
+      products: 1,
+      optionNames: 0,
+      optionValues: 0,
+      variants: 0,
+      categories: 0,
+      collections: 0,
+      tags: 1,
+      emailTemplates: 1,
+    });
     expect((await t.svc.summary('pt', false)).ecommerce).toBeUndefined();
   });
 
@@ -579,6 +601,40 @@ describe('DuplicateService — e-commerce', () => {
     );
     t.db.tables[EU.category].push({ id: 1 });
     t.db.tables[EU.categoryTranslation].push({ id: 1, category: 1, locale: 'en', name: 'Tops', slug: 'tops', description: null, seoTitle: 'Tops', seoDescription: null });
+  });
+
+  it('translates option names and value labels, and composes the variant text from them', async () => {
+    const tb = t.db.tables;
+    tb[EU.productOption].push({ id: 1, product: 1, position: 0 }, { id: 2, product: 1, position: 1 });
+    tb[EU.productOptionTranslation].push({ id: 1, option: 1, locale: 'en', name: 'Size' }, { id: 2, option: 2, locale: 'en', name: 'Colour' });
+    tb[EU.productOptionValue].push({ id: 10, option: 1, position: 0 }, { id: 20, option: 2, position: 0 });
+    tb[EU.productOptionValueTranslation].push({ id: 1, value: 10, locale: 'en', label: 'M' }, { id: 2, value: 20, locale: 'en', label: 'Black' });
+    tb[EU.variant].push({ id: 5, product: 1 });
+    tb[EU.variantTranslation].push({ id: 1, variant: 5, locale: 'en', option: 'M / Black' });
+    await t.db.query(EU.variant).update({ where: { id: 5 }, data: { optionValues: { set: [20, 10] } } });
+
+    await t.run({ ecommerce: true });
+    expect(tb[EU.productOptionTranslation].find((r) => r.locale === 'pt' && r.option === 1)).toMatchObject({ name: '[pt] Size' });
+    expect(tb[EU.productOptionValueTranslation].find((r) => r.locale === 'pt' && r.value === 20)).toMatchObject({ label: '[pt] Black' });
+    // Composed in option order from the target labels, never translated as a whole.
+    expect(tb[EU.variantTranslation].find((r) => r.locale === 'pt' && r.variant === 5)).toMatchObject({ option: '[pt] M / [pt] Black' });
+    expect(t.ai.translateStrings.mock.calls.some((c: any[]) => Object.values(c[3]).includes('M / Black'))).toBe(false);
+  });
+
+  it('with "skip", a variant text is still recomposed from the target labels (it is derived data)', async () => {
+    const tb = t.db.tables;
+    tb[EU.productOption].push({ id: 1, product: 1, position: 0 });
+    tb[EU.productOptionTranslation].push({ id: 1, option: 1, locale: 'en', name: 'Colour' }, { id: 2, option: 1, locale: 'pt', name: 'Opção' });
+    tb[EU.productOptionValue].push({ id: 20, option: 1, position: 0 });
+    tb[EU.productOptionValueTranslation].push({ id: 1, value: 20, locale: 'en', label: 'Black' });
+    tb[EU.variant].push({ id: 5, product: 1 });
+    // The pt row exists already, with the source text (written by a save before pt was translated).
+    tb[EU.variantTranslation].push({ id: 1, variant: 5, locale: 'en', option: 'Black' }, { id: 2, variant: 5, locale: 'pt', option: 'Black' });
+    await t.db.query(EU.variant).update({ where: { id: 5 }, data: { optionValues: { set: [20] } } });
+
+    await t.run({ ecommerce: true, existing: 'skip' });
+    expect(tb[EU.productOptionValueTranslation].find((r) => r.locale === 'pt')).toMatchObject({ label: '[pt] Black' });
+    expect(tb[EU.variantTranslation].find((r) => r.id === 2)).toMatchObject({ option: '[pt] Black' });
   });
 
   it('creates translated rows with unique slugs, and the customized e-mail templates', async () => {

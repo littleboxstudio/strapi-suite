@@ -44,9 +44,19 @@ export type PublicProductListItem = PublicOrganization & {
   available: boolean;
 };
 
+/** A product option for a selector: its values in order, only those an active variant uses. */
+export type PublicOption = {
+  id: number;
+  name: string;
+  values: { id: number; label: string }[];
+};
+
 export type PublicVariant = {
   id: number;
+  /** The variant's label (its values joined, e.g. "M / Black"). */
   option: string;
+  /** The variant's values, in option order (empty for a product without options). */
+  optionValueIds: number[];
   sku: string;
   /** VAT-inclusive cents. */
   price: number;
@@ -72,6 +82,8 @@ export type PublicProduct = PublicOrganization & {
   priceMax: number;
   compareAtPriceMin: number | null;
   available: boolean;
+  /** The product's options for selectors (empty when it has none). */
+  options: PublicOption[];
   variants: PublicVariant[];
 };
 
@@ -512,7 +524,8 @@ const EcommerceStorefrontCatalogService = ({ strapi }: { strapi: Core.Strapi }) 
       const populate = {
         translations: true,
         images: true,
-        variants: { populate: { translations: true, images: true } },
+        variants: { populate: { translations: true, images: true, optionValues: true } },
+        options: { populate: { translations: true, values: { populate: { translations: true } } } },
         ...ORGANIZATION_POPULATE,
       };
       let found: any = null;
@@ -527,6 +540,29 @@ const EcommerceStorefrontCatalogService = ({ strapi }: { strapi: Core.Strapi }) 
       }
       const vs = found ? activeVariants(found) : [];
       if (!found || !vs.length) throw new EcommerceNotFoundError('Product not found');
+
+      // Options in order; a value shows only when an active variant uses it, so a value whose
+      // variants are all deactivated (e.g. ordered ones that can no longer be removed) disappears.
+      const used = new Set<number>();
+      for (const v of vs) for (const ov of v.optionValues ?? []) used.add(ov.id);
+      const sortedOptions: any[] = [...(found.options ?? [])].sort(byPosition);
+      const optionIndex = new Map<number, number>();
+      sortedOptions.forEach((o, i) => (o.values ?? []).forEach((val: any) => optionIndex.set(val.id, i)));
+      const options: PublicOption[] = sortedOptions
+        .map((o) => ({
+          id: o.id,
+          name: pickText(o.translations, locale, defaultLocale, 'name'),
+          values: [...(o.values ?? [])]
+            .sort(byPosition)
+            .filter((val: any) => used.has(val.id))
+            .map((val: any) => ({ id: val.id, label: pickText(val.translations, locale, defaultLocale, 'label') })),
+        }))
+        .filter((o) => o.values.length > 0);
+      const valueIdsOf = (v: any): number[] =>
+        [...(v.optionValues ?? [])]
+          .filter((ov: any) => optionIndex.has(ov.id))
+          .sort((a: any, b: any) => (optionIndex.get(a.id) as number) - (optionIndex.get(b.id) as number))
+          .map((ov: any) => ov.id);
 
       const name = nameOf(found, locale, defaultLocale);
       const images = toImages(found.images, name);
@@ -545,11 +581,13 @@ const EcommerceStorefrontCatalogService = ({ strapi }: { strapi: Core.Strapi }) 
         currency: 'EUR',
         ...summary(vs),
         ...organizationOf(found, nodes, locale, defaultLocale),
+        options,
         variants: vs.map((v) => {
           const own = toImages(v.images, name);
           return {
             id: v.id,
             option: pickText(v.translations, locale, defaultLocale, 'option'),
+            optionValueIds: valueIdsOf(v),
             sku: v.sku,
             price: v.price,
             compareAtPrice: compareAtOf(v),

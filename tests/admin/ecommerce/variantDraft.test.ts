@@ -8,8 +8,6 @@ import {
 } from '../../../admin/src/ecommerce/utils/variantDraft';
 import type { FormVariant } from '../../../admin/src/ecommerce/utils/productForm';
 
-const LOCALES = ['en', 'pt'];
-
 const saved: FormVariant = {
   id: 4,
   key: 'id-4',
@@ -25,11 +23,12 @@ const saved: FormVariant = {
   active: false,
   compareAtPrice: null,
   translations: { en: { option: 'Black' } },
+  optionValueKeys: ['black'],
 };
 
 describe('variant drafts', () => {
   it('starts a new draft with sensible defaults', () => {
-    expect(emptyVariantDraft(LOCALES, 'new-1')).toEqual({
+    expect(emptyVariantDraft('new-1')).toEqual({
       key: 'new-1',
       images: [],
       active: true,
@@ -43,12 +42,12 @@ describe('variant drafts', () => {
       width: '0',
       height: '0',
       depth: '0',
-      options: { en: '', pt: '' },
+      optionValueKeys: [],
     });
   });
 
   it('converts a saved variant into strings (price in the ui locale)', () => {
-    const draft = variantToDraft(saved, LOCALES, 'pt-PT');
+    const draft = variantToDraft(saved, 'pt-PT');
     expect(draft).toMatchObject({
       id: 4,
       key: 'id-4',
@@ -61,54 +60,50 @@ describe('variant drafts', () => {
       taxOther: '',
       weight: '0.25',
       width: '10',
-      options: { en: 'Black', pt: '' },
+      optionValueKeys: ['black'],
     });
-    expect(variantToDraft(saved, LOCALES, 'en').price).toBe('29.90');
+    expect(variantToDraft(saved, 'en').price).toBe('29.90');
   });
 
   it('uses "other" for a tax outside the presets', () => {
-    const draft = variantToDraft({ ...saved, tax: 5.5 }, LOCALES, 'en');
+    const draft = variantToDraft({ ...saved, tax: 5.5 }, 'en');
     expect(draft.taxChoice).toBe('other');
     expect(draft.taxOther).toBe('5.5');
   });
 
   it('round-trips a valid draft back into a variant', () => {
-    const { variant, errors } = draftToVariant(variantToDraft(saved, LOCALES, 'pt-PT'), 'en');
+    const { variant, errors } = draftToVariant(variantToDraft(saved, 'pt-PT'));
     expect(errors).toEqual({});
-    expect(variant).toEqual({
-      ...saved,
-      translations: { en: { option: 'Black' }, pt: { option: '' } },
-    });
+    const { translations: _texts, ...rest } = saved;
+    expect(variant).toEqual(rest);
   });
 
   it('parses decimals with a comma and the "other" tax', () => {
     const draft = {
-      ...emptyVariantDraft(LOCALES, 'new-1'),
+      ...emptyVariantDraft('new-1'),
       sku: ' A ',
       price: '1 299,5',
       taxChoice: 'other',
       taxOther: '5,5',
       weight: '1,25',
-      options: { en: 'M', pt: '' },
     };
-    const { variant, errors } = draftToVariant(draft, 'en');
+    const { variant, errors } = draftToVariant(draft);
     expect(errors).toEqual({});
     expect(variant).toMatchObject({ sku: 'A', price: 129950, tax: 5.5, weight: 1.25, stock: 0 });
   });
 
   it('reports field errors with server-compatible paths', () => {
     const draft = {
-      ...emptyVariantDraft(LOCALES, 'new-1'),
+      ...emptyVariantDraft('new-1'),
       stock: '1.5',
       price: 'abc',
       taxChoice: 'other',
       taxOther: '101',
       width: '-1',
     };
-    const { variant, errors } = draftToVariant(draft, 'en');
+    const { variant, errors } = draftToVariant(draft);
     expect(variant).toBeUndefined();
     expect(errors).toEqual({
-      'translations.en.option': 'required',
       sku: 'required',
       stock: 'invalid_number',
       price: 'invalid_number',
@@ -117,89 +112,97 @@ describe('variant drafts', () => {
     });
   });
 
+  it('requires one value of each option and a combination no other variant has', () => {
+    const draft = { ...emptyVariantDraft('k', 2), sku: 'A', price: '1' };
+    expect(draftToVariant(draft).errors).toEqual({ optionValueKeys: 'incomplete_combination' });
+    const chosen = { ...draft, optionValueKeys: ['m', 'black'] };
+    expect(draftToVariant(chosen, new Set(['m|black'])).errors).toEqual({ optionValueKeys: 'duplicate_combination' });
+    expect(draftToVariant(chosen, new Set(['m|green'])).variant?.optionValueKeys).toEqual(['m', 'black']);
+  });
+
   it('requires a price', () => {
-    const draft = { ...emptyVariantDraft(LOCALES, 'k'), sku: 'A', options: { en: 'M', pt: '' } };
-    expect(draftToVariant(draft, 'en').errors).toEqual({ price: 'required' });
+    const draft = { ...emptyVariantDraft('k'), sku: 'A' };
+    expect(draftToVariant(draft).errors).toEqual({ price: 'required' });
   });
 
   describe('compare-at price', () => {
-    const named = { sku: 'A', price: '10', options: { en: 'M', pt: '' } };
+    const named = { sku: 'A', price: '10' };
 
     it('shows a saved compare-at price in the ui locale, or blank', () => {
-      expect(variantToDraft({ ...saved, compareAtPrice: 3990 }, LOCALES, 'pt-PT').compareAtPrice).toBe('39,90');
-      expect(variantToDraft(saved, LOCALES, 'en').compareAtPrice).toBe('');
-      expect(variantToDraft({ ...saved, compareAtPrice: undefined }, LOCALES, 'en').compareAtPrice).toBe('');
+      expect(variantToDraft({ ...saved, compareAtPrice: 3990 }, 'pt-PT').compareAtPrice).toBe('39,90');
+      expect(variantToDraft(saved, 'en').compareAtPrice).toBe('');
+      expect(variantToDraft({ ...saved, compareAtPrice: undefined }, 'en').compareAtPrice).toBe('');
     });
 
     it('is optional: blank means none (null clears it on the server)', () => {
-      const draft = { ...emptyVariantDraft(LOCALES, 'k'), ...named, compareAtPrice: '  ' };
-      expect(draftToVariant(draft, 'en').variant).toMatchObject({ price: 1000, compareAtPrice: null });
+      const draft = { ...emptyVariantDraft('k'), ...named, compareAtPrice: '  ' };
+      expect(draftToVariant(draft).variant).toMatchObject({ price: 1000, compareAtPrice: null });
     });
 
     it('parses a compare-at price above the price', () => {
-      const draft = { ...emptyVariantDraft(LOCALES, 'k'), ...named, compareAtPrice: '12,5' };
-      expect(draftToVariant(draft, 'en').variant).toMatchObject({ price: 1000, compareAtPrice: 1250 });
+      const draft = { ...emptyVariantDraft('k'), ...named, compareAtPrice: '12,5' };
+      expect(draftToVariant(draft).variant).toMatchObject({ price: 1000, compareAtPrice: 1250 });
     });
 
     it('must be above the price', () => {
       for (const compareAtPrice of ['10', '9,99', '0']) {
-        const draft = { ...emptyVariantDraft(LOCALES, 'k'), ...named, compareAtPrice };
-        expect(draftToVariant(draft, 'en').errors).toEqual({ compareAtPrice: 'compare_at_not_above_price' });
+        const draft = { ...emptyVariantDraft('k'), ...named, compareAtPrice };
+        expect(draftToVariant(draft).errors).toEqual({ compareAtPrice: 'compare_at_not_above_price' });
       }
     });
 
     it('reports an invalid number, and no comparison while the price is invalid', () => {
-      const bad = { ...emptyVariantDraft(LOCALES, 'k'), ...named, compareAtPrice: 'abc' };
-      expect(draftToVariant(bad, 'en').errors).toEqual({ compareAtPrice: 'invalid_number' });
-      const badPrice = { ...emptyVariantDraft(LOCALES, 'k'), ...named, price: 'x', compareAtPrice: '1' };
-      expect(draftToVariant(badPrice, 'en').errors).toEqual({ price: 'invalid_number' });
+      const bad = { ...emptyVariantDraft('k'), ...named, compareAtPrice: 'abc' };
+      expect(draftToVariant(bad).errors).toEqual({ compareAtPrice: 'invalid_number' });
+      const badPrice = { ...emptyVariantDraft('k'), ...named, price: 'x', compareAtPrice: '1' };
+      expect(draftToVariant(badPrice).errors).toEqual({ price: 'invalid_number' });
     });
   });
 
   describe('stock', () => {
-    const named = { sku: 'A', price: '1', options: { en: 'M', pt: '' } };
+    const named = { sku: 'A', price: '1' };
 
     it('accepts a negative initial stock for a new variant', () => {
-      const draft = { ...emptyVariantDraft(LOCALES, 'k'), ...named, stock: '-2' };
-      expect(draftToVariant(draft, 'en').variant).toMatchObject({ stock: -2 });
-      expect(draftToVariant(draft, 'en').variant).not.toHaveProperty('stockAdjustment');
+      const draft = { ...emptyVariantDraft('k'), ...named, stock: '-2' };
+      expect(draftToVariant(draft).variant).toMatchObject({ stock: -2 });
+      expect(draftToVariant(draft).variant).not.toHaveProperty('stockAdjustment');
     });
 
     it('sends the typed current stock of an existing variant as a difference from the saved one', () => {
-      const down = { ...variantToDraft(saved, LOCALES, 'en'), stock: ' 2 ' };
-      expect(draftToVariant(down, 'en').variant).toMatchObject({
+      const down = { ...variantToDraft(saved, 'en'), stock: ' 2 ' };
+      expect(draftToVariant(down).variant).toMatchObject({
         stock: 5,
         stockAdjustment: -3,
         stockExpected: 5,
       });
-      const up = { ...variantToDraft(saved, LOCALES, 'en'), stock: '10' };
-      expect(draftToVariant(up, 'en').variant).toMatchObject({ stock: 5, stockAdjustment: 5, stockExpected: 5 });
-      const negative = { ...variantToDraft(saved, LOCALES, 'en'), stock: '-1' };
-      expect(draftToVariant(negative, 'en').variant).toMatchObject({ stockAdjustment: -6 });
+      const up = { ...variantToDraft(saved, 'en'), stock: '10' };
+      expect(draftToVariant(up).variant).toMatchObject({ stock: 5, stockAdjustment: 5, stockExpected: 5 });
+      const negative = { ...variantToDraft(saved, 'en'), stock: '-1' };
+      expect(draftToVariant(negative).variant).toMatchObject({ stockAdjustment: -6 });
     });
 
     it('sends no adjustment when the stock is unchanged', () => {
-      const draft = variantToDraft(saved, LOCALES, 'en');
-      const variant = draftToVariant(draft, 'en').variant;
+      const draft = variantToDraft(saved, 'en');
+      const variant = draftToVariant(draft).variant;
       expect(variant).not.toHaveProperty('stockAdjustment');
       expect(variant).not.toHaveProperty('stockExpected');
     });
 
     it('rejects an empty or non-integer stock', () => {
-      expect(draftToVariant({ ...variantToDraft(saved, LOCALES, 'en'), stock: '' }, 'en').errors).toEqual({
+      expect(draftToVariant({ ...variantToDraft(saved, 'en'), stock: '' }).errors).toEqual({
         stock: 'required',
       });
       for (const stock of ['1.5', 'abc', '--1']) {
-        const draft = { ...variantToDraft(saved, LOCALES, 'en'), stock };
-        expect(draftToVariant(draft, 'en').errors).toEqual({ stock: 'invalid_number' });
+        const draft = { ...variantToDraft(saved, 'en'), stock };
+        expect(draftToVariant(draft).errors).toEqual({ stock: 'invalid_number' });
       }
     });
 
     it('reopens a variant showing the stock its pending change will give', () => {
-      const pending = variantToDraft({ ...saved, stockAdjustment: 4 }, LOCALES, 'en');
+      const pending = variantToDraft({ ...saved, stockAdjustment: 4 }, 'en');
       expect(pending).toMatchObject({ stock: '9', savedStock: 5 });
       // confirming it again keeps the same difference
-      expect(draftToVariant(pending, 'en').variant).toMatchObject({ stockAdjustment: 4, stockExpected: 5 });
+      expect(draftToVariant(pending).variant).toMatchObject({ stockAdjustment: 4, stockExpected: 5 });
     });
 
     it('mints an idempotency key per confirmed adjustment', () => {

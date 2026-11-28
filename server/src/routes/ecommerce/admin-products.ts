@@ -32,6 +32,7 @@ export default [
   route('PUT', '/admin/ecommerce/products/:id', 'update', manage),
   route('DELETE', '/admin/ecommerce/products/:id', 'delete', manage),
   route('PUT', '/admin/ecommerce/products/:id/active', 'setActive', manage),
+  route('POST', '/admin/ecommerce/products/:id/duplicate', 'duplicate', manage),
   route('PUT', '/admin/ecommerce/variants/:id/active', 'setVariantActive', manage),
   route('POST', '/admin/ecommerce/images', 'uploadImage', manage),
   // Registered before ':id' routes so 'order' is never read as an id.

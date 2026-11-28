@@ -14,6 +14,7 @@ import { registerEcommercePermissions } from './services/modules/ecommerce/permi
 import { migrateOrderEditingData } from './services/modules/ecommerce/orderEditingMigration';
 import { migratePromotionEligibility } from './services/modules/ecommerce/promotionEligibilityMigration';
 import { migrateCustomerAccounts, fillGuestHashes } from './services/modules/ecommerce/customerAccountsMigration';
+import { migrateProductOptions } from './services/modules/ecommerce/productOptionsMigration';
 import { subscribeNotifications } from './services/modules/ecommerce/notifications';
 import { subscribeStripeSessionRetirement } from './services/modules/ecommerce/stripePayments';
 import { startRetentionSweep } from './services/modules/ecommerce/retentionSweep';
@@ -148,6 +149,11 @@ const bootstrap = async ({ strapi }: { strapi: Core.Strapi }) => {
     await migrateCustomerAccounts(strapi);
   } catch (e) {
     strapi.log?.warn?.('[ecommerce] customer accounts migration failed: ' + (e instanceof Error ? e.name : typeof e));
+  }
+  try {
+    await migrateProductOptions(strapi);
+  } catch (e) {
+    strapi.log?.warn?.('[ecommerce] product options migration failed: ' + (e instanceof Error ? e.name : typeof e));
   }
   // Slow (Argon2id) and not needed to serve requests: runs in the background.
   void fillGuestHashes(strapi);

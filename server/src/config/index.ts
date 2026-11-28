@@ -32,6 +32,10 @@ export interface LtbConfigs {
         productTranslation: UID.ContentType;
         variant: UID.ContentType;
         variantTranslation: UID.ContentType;
+        productOption: UID.ContentType;
+        productOptionTranslation: UID.ContentType;
+        productOptionValue: UID.ContentType;
+        productOptionValueTranslation: UID.ContentType;
         image: UID.ContentType;
         integration: UID.ContentType;
         storeSetting: UID.ContentType;
@@ -106,6 +110,10 @@ export default {
           productTranslation: `plugin::${PLUGIN_ID}.ltb-st-module-ecommerce-product-translation`,
           variant: `plugin::${PLUGIN_ID}.ltb-st-module-ecommerce-variant`,
           variantTranslation: `plugin::${PLUGIN_ID}.ltb-st-module-ecommerce-variant-translation`,
+          productOption: `plugin::${PLUGIN_ID}.ltb-st-module-ecommerce-product-option`,
+          productOptionTranslation: `plugin::${PLUGIN_ID}.ltb-st-module-ecommerce-product-option-translation`,
+          productOptionValue: `plugin::${PLUGIN_ID}.ltb-st-module-ecommerce-product-option-value`,
+          productOptionValueTranslation: `plugin::${PLUGIN_ID}.ltb-st-module-ecommerce-product-option-value-translation`,
           image: `plugin::${PLUGIN_ID}.ltb-st-module-ecommerce-image`,
           integration: `plugin::${PLUGIN_ID}.ltb-st-module-ecommerce-integration`,
           storeSetting: `plugin::${PLUGIN_ID}.ltb-st-module-ecommerce-store-setting`,
