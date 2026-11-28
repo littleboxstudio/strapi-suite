@@ -126,6 +126,15 @@ describe('EcommerceOrganizationService — categories', () => {
     expect(pants.id).toBeGreaterThan(0);
   });
 
+  it('clearing a non-default name removes that translation only', async () => {
+    const { service } = setup();
+    const c = await service.createCategory(cat('Linen', null, { translations: { en: { name: 'Linen' }, pt: { name: 'Linho' } } }));
+    await service.updateCategory(c.id, cat('Linen', null, { translations: { en: { name: 'Linen' }, pt: { name: '  ' } } }));
+    const detail = await service.getCategory(c.id);
+    expect(detail.translations.en.name).toBe('Linen');
+    expect(detail.translations.pt).toBeUndefined();
+  });
+
   it('requires the default-locale name', async () => {
     const { service } = setup();
     await expectIssue(service.createCategory(cat('  ')), 'translations.en.name', 'required');

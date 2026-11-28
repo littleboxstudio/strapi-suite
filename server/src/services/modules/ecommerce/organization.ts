@@ -4,6 +4,7 @@ import { isBlank, resolveUniqueSlug, slugify } from './domain/catalog';
 import { parseConditions, referencedIds } from './domain/collections';
 import { CategoryNode, moveError, nameKey } from './domain/organization';
 import { EcommerceNotFoundError, EcommerceValidationError, ValidationIssue } from './errors';
+import { deleteMatching } from '../../../utils/deleteMatching';
 
 const PAGE_SIZE = 50 as const;
 /** `string` attributes are varchar(255). */
@@ -208,7 +209,7 @@ const EcommerceOrganizationService = ({ strapi }: { strapi: Core.Strapi }) => {
     const q = strapi.db.query(u.categoryTranslation);
     for (const [locale, t] of Object.entries(translations ?? {})) {
       if (isBlank(t?.name as any)) {
-        await q.deleteMany({ where: { category: categoryId, locale } });
+        await deleteMatching(q, { category: categoryId, locale });
         continue;
       }
       const data = {
@@ -313,7 +314,7 @@ const EcommerceOrganizationService = ({ strapi }: { strapi: Core.Strapi }) => {
     for (const [locale, t] of Object.entries(translations ?? {})) {
       const name = cleanName(t?.name ?? '');
       if (!name) {
-        await q.deleteMany({ where: { tag: ownerId, locale } });
+        await deleteMatching(q, { tag: ownerId, locale });
         continue;
       }
       const existing = await q.findOne({ where: { tag: ownerId, locale } });

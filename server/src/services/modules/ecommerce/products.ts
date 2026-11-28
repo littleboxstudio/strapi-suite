@@ -16,6 +16,7 @@ import { galleryCover, sortGallery } from './domain/galleryImages';
 import type { StockMoveInput } from './stock';
 import { EcommerceNotFoundError, EcommerceValidationError } from './errors';
 import { categoryPath, subtreeIds, type CategoryNode } from './domain/organization';
+import { deleteMatching } from '../../../utils/deleteMatching';
 
 const PAGE_SIZE = 50 as const;
 
@@ -340,9 +341,7 @@ const EcommerceProductService = ({ strapi }: { strapi: Core.Strapi }) => {
       for (const [locale, t] of Object.entries(input.translations ?? {})) {
         // Validation guarantees a blank name here means the whole translation was cleared.
         if (isBlank(t?.name)) {
-          await strapi.db
-            .query(u.productTranslation)
-            .deleteMany({ where: { product: ownerId, locale } });
+          await deleteMatching(strapi.db.query(u.productTranslation), { product: ownerId, locale });
           continue;
         }
         const data = {
@@ -495,9 +494,7 @@ const EcommerceProductService = ({ strapi }: { strapi: Core.Strapi }) => {
 
         for (const [locale, vt] of Object.entries(v.translations ?? {})) {
           if (isBlank(vt?.option)) {
-            await strapi.db
-              .query(u.variantTranslation)
-              .deleteMany({ where: { variant: variantId, locale } });
+            await deleteMatching(strapi.db.query(u.variantTranslation), { variant: variantId, locale });
             continue;
           }
           const tData = { locale, option: vt.option.trim(), variant: variantId };

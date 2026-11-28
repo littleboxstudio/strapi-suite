@@ -14,6 +14,7 @@ import {
 import { galleryCover, isGalleryPermutation } from './domain/galleryImages';
 import { CategoryNode, subtreeIds } from './domain/organization';
 import { EcommerceNotFoundError, EcommerceValidationError, ValidationIssue } from './errors';
+import { deleteMatching } from '../../../utils/deleteMatching';
 
 const PAGE_SIZE = 50 as const;
 /** Bulk product actions and member additions take at most this many product ids per call. */
@@ -252,7 +253,7 @@ const EcommerceCollectionService = ({ strapi }: { strapi: Core.Strapi }) => {
     const q = strapi.db.query(uids().collectionTranslation);
     for (const [locale, t] of Object.entries(translations ?? {})) {
       if (isBlank(t?.title as any)) {
-        await q.deleteMany({ where: { collection: collectionId, locale } });
+        await deleteMatching(q, { collection: collectionId, locale });
         continue;
       }
       const data = {
@@ -633,8 +634,9 @@ const EcommerceCollectionService = ({ strapi }: { strapi: Core.Strapi }) => {
       requireManual(collection);
       const ids = productIdList(productIds, { allowEmpty: true });
       if (!ids.length) return;
-      await strapi.db.query(uids().collectionProduct).deleteMany({
-        where: { collection: { id }, product: { id: { $in: ids } } },
+      await deleteMatching(strapi.db.query(uids().collectionProduct), {
+        collection: { id },
+        product: { id: { $in: ids } },
       });
     },
 
@@ -738,7 +740,7 @@ const EcommerceCollectionService = ({ strapi }: { strapi: Core.Strapi }) => {
               where: { collection: { id: value }, product: { id: { $in: ids } } },
               populate: { product: { select: ['id'] } },
             });
-            await q.deleteMany({ where: { collection: { id: value }, product: { id: { $in: ids } } } });
+            await deleteMatching(q, { collection: { id: value }, product: { id: { $in: ids } } });
             const removed = new Set(rows.map((r) => r.product?.id ?? r.product));
             return ids.filter((id) => removed.has(id));
           }
