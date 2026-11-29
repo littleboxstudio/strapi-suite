@@ -10,7 +10,13 @@ import {
   Modal,
   SingleSelect,
   SingleSelectOption,
+  Table,
+  Tbody,
+  Td,
   TextInput,
+  Th,
+  Thead,
+  Tr,
   Typography,
 } from '@strapi/design-system';
 import { currencySymbol } from '../utils/money';
@@ -26,6 +32,7 @@ import {
   TAX_PRESETS,
   draftToVariant,
   emptyVariantDraft,
+  takenCombinationError,
   variantToDraft,
   withAdjustmentKey,
   type VariantDraft,
@@ -73,7 +80,10 @@ const VariantModal = ({
   const currency = useCurrency();
   // "Price ({currency})": every label naming the store currency gets its sign.
   const t = (id: string, values?: Record<string, any>) =>
-    formatMessage({ id: getTranslation(id) }, { currency: currencySymbol(currency, uiLocale), ...values });
+    formatMessage(
+      { id: getTranslation(id) },
+      { currency: currencySymbol(currency, uiLocale), ...values }
+    );
   const locale = initialLocale;
 
   const [draft, setDraft] = useState<VariantDraft>(() =>
@@ -119,7 +129,6 @@ const VariantModal = ({
     }
   };
 
-
   const clearError = (path: string) =>
     setErrors((current) => {
       if (!(path in current)) return current;
@@ -136,6 +145,21 @@ const VariantModal = ({
 
   const errorText = (path: string) =>
     errors[path] ? t(`ecommerce.product.errors.${errors[path]}`) : undefined;
+
+  /** Chooses a value of option `i`; a combination another variant has is flagged at once. */
+  const chooseValue = (i: number, key: string) => {
+    const keys = [...draft.optionValueKeys];
+    keys[i] = key;
+    setDraft((d) => ({ ...d, optionValueKeys: keys }));
+    const taken = takenCombinationError(keys, takenCombinations);
+    setErrors((current) => {
+      const { optionValueKeys: _old, ...rest } = current;
+      return taken ? { ...rest, optionValueKeys: taken } : rest;
+    });
+  };
+
+  /** The chosen values are another variant's: Confirm stays off until they change. */
+  const combinationTaken = takenCombinationError(draft.optionValueKeys, takenCombinations) !== null;
 
   const confirm = () => {
     const result = draftToVariant(draft, takenCombinations);
@@ -173,40 +197,6 @@ const VariantModal = ({
         <Modal.Body>
           <Flex direction="column" alignItems="stretch" gap={5}>
             <Grid.Root gap={4}>
-              {options.map((option, i) => (
-                <Grid.Item key={option.key} col={6} s={12} direction="column" alignItems="stretch">
-                  <Field.Root
-                    name={`option-${i}`}
-                    required
-                    error={
-                      !draft.optionValueKeys[i] || i === options.length - 1
-                        ? errorText('optionValueKeys')
-                        : undefined
-                    }
-                  >
-                    <Field.Label>{textIn(option.translations, 'name')}</Field.Label>
-                    <SingleSelect
-                      value={draft.optionValueKeys[i] || undefined}
-                      placeholder={t('ecommerce.product.variant.chooseValue')}
-                      onChange={(value: string | number) => {
-                        setDraft((d) => {
-                          const keys = [...d.optionValueKeys];
-                          keys[i] = String(value);
-                          return { ...d, optionValueKeys: keys };
-                        });
-                        clearError('optionValueKeys');
-                      }}
-                    >
-                      {option.values.map((value) => (
-                        <SingleSelectOption key={value.key} value={value.key}>
-                          {textIn(value.translations, 'label')}
-                        </SingleSelectOption>
-                      ))}
-                    </SingleSelect>
-                    <Field.Error />
-                  </Field.Root>
-                </Grid.Item>
-              ))}
               <Grid.Item col={6} s={12} direction="column" alignItems="stretch">
                 {textField('sku', { required: true })}
               </Grid.Item>
@@ -219,7 +209,7 @@ const VariantModal = ({
                       hint: t('ecommerce.product.variant.currentStock.hint'),
                     })}
               </Grid.Item>
-              <Grid.Item col={6} s={12} direction="column" alignItems="stretch">
+              <Grid.Item col={4} s={12} direction="column" alignItems="stretch">
                 <Field.Root name="tax" error={taxError} required>
                   <Field.Label>{t('ecommerce.product.variant.tax')}</Field.Label>
                   <Flex gap={2} alignItems="flex-start">
@@ -261,13 +251,13 @@ const VariantModal = ({
                   <Field.Error />
                 </Field.Root>
               </Grid.Item>
-              <Grid.Item col={6} s={12} direction="column" alignItems="stretch">
+              <Grid.Item col={4} s={12} direction="column" alignItems="stretch">
                 {textField('price', {
                   required: true,
                   hint: t('ecommerce.product.variant.price.hint'),
                 })}
               </Grid.Item>
-              <Grid.Item col={6} s={12} direction="column" alignItems="stretch">
+              <Grid.Item col={4} s={12} direction="column" alignItems="stretch">
                 {textField('compareAtPrice', {
                   hint: t('ecommerce.product.variant.compareAtPrice.hint'),
                 })}
@@ -309,6 +299,68 @@ const VariantModal = ({
                 </Typography>
               )}
             </Flex>
+
+            {options.length > 0 && (
+              <>
+                <Flex direction="column" alignItems="stretch" gap={2}>
+                  <Typography variant="pi" fontWeight="bold" textColor="neutral800">
+                    {t('ecommerce.product.options')}
+                  </Typography>
+                  <Table colCount={2} rowCount={options.length + 1}>
+                    <Thead>
+                      <Tr>
+                        <Th>
+                          <Typography variant="sigma">
+                            {t('ecommerce.product.options.name')}
+                          </Typography>
+                        </Th>
+                        <Th>
+                          <Typography variant="sigma">
+                            {t('ecommerce.product.options.value')}
+                          </Typography>
+                        </Th>
+                      </Tr>
+                    </Thead>
+                    <Tbody>
+                      {options.map((option, i) => {
+                        const name = textIn(option.translations, 'name');
+                        return (
+                          <Tr key={option.key}>
+                            <Td style={{ width: '50%' }}>
+                              <Typography textColor="neutral800">{name}</Typography>
+                            </Td>
+                            <Td style={{ width: '50%' }}>
+                              <SingleSelect
+                                aria-label={name}
+                                value={draft.optionValueKeys[i] || undefined}
+                                placeholder={t('ecommerce.product.variant.chooseValue')}
+                                hasError={
+                                  !!errors.optionValueKeys &&
+                                  (errors.optionValueKeys !== 'incomplete_combination' ||
+                                    !draft.optionValueKeys[i])
+                                }
+                                onChange={(value: string | number) => chooseValue(i, String(value))}
+                              >
+                                {option.values.map((value) => (
+                                  <SingleSelectOption key={value.key} value={value.key}>
+                                    {textIn(value.translations, 'label')}
+                                  </SingleSelectOption>
+                                ))}
+                              </SingleSelect>
+                            </Td>
+                          </Tr>
+                        );
+                      })}
+                    </Tbody>
+                  </Table>
+                  {errors.optionValueKeys && (
+                    <Typography variant="pi" textColor="danger600" role="alert">
+                      {errorText('optionValueKeys')}
+                    </Typography>
+                  )}
+                </Flex>
+              </>
+            )}
           </Flex>
         </Modal.Body>
         <Modal.Footer>
@@ -329,7 +381,7 @@ const VariantModal = ({
               )}
             </Button>
           </Flex>
-          <Button variant="secondary" onClick={confirm}>
+          <Button variant="secondary" onClick={confirm} disabled={combinationTaken}>
             {t('ecommerce.product.variant.confirm')}
           </Button>
         </Modal.Footer>

@@ -5,6 +5,7 @@ import {
   variantToDraft,
   withAdjustmentKey,
   mintUuid,
+  takenCombinationError,
 } from '../../../admin/src/ecommerce/utils/variantDraft';
 import type { FormVariant } from '../../../admin/src/ecommerce/utils/productForm';
 
@@ -233,5 +234,17 @@ describe('variant drafts', () => {
         (crypto as any).randomUUID = original;
       }
     });
+  });
+});
+
+describe('takenCombinationError', () => {
+  const taken = new Set(['red|s', 'blue|m']);
+  it('flags a complete combination another variant has, as soon as it is chosen', () => {
+    expect(takenCombinationError(['red', 's'], taken)).toBe('duplicate_combination');
+    expect(takenCombinationError(['red', 'm'], taken)).toBeNull();
+  });
+  it('says nothing while the combination is incomplete, or without options', () => {
+    expect(takenCombinationError(['red', ''], taken)).toBeNull();
+    expect(takenCombinationError([], new Set([''])) ).toBeNull();
   });
 });

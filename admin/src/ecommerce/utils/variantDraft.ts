@@ -90,6 +90,12 @@ export function parseDecimal(text: string): number | null {
   return /^\d+(\.\d+)?$/.test(s) ? Number(s) : null;
 }
 
+/** `duplicate_combination` when the chosen values (all of them) are another variant's; else null. */
+export function takenCombinationError(keys: string[], takenCombinations: Set<string>): 'duplicate_combination' | null {
+  if (!keys.length || keys.some((key) => !key)) return null;
+  return takenCombinations.has(keys.join('|')) ? 'duplicate_combination' : null;
+}
+
 /** Validates the draft; returns the variant only when there are no errors. */
 export function draftToVariant(
   draft: VariantDraft,
@@ -99,8 +105,9 @@ export function draftToVariant(
 
   // One value of each option, and a combination no other variant has.
   if (draft.optionValueKeys.some((key) => !key)) errors.optionValueKeys = 'incomplete_combination';
-  else if (draft.optionValueKeys.length && takenCombinations.has(draft.optionValueKeys.join('|'))) {
-    errors.optionValueKeys = 'duplicate_combination';
+  else {
+    const taken = takenCombinationError(draft.optionValueKeys, takenCombinations);
+    if (taken) errors.optionValueKeys = taken;
   }
 
   const sku = draft.sku.trim();

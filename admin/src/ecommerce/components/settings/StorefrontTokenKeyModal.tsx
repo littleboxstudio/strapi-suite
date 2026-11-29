@@ -61,7 +61,7 @@ const StorefrontTokenKeyModal = ({ accessKey, previousTokenDeleted, onClose }: P
                   />
                 </Field.Root>
               </Box>
-              <Button variant="secondary" onClick={copy}>
+              <Button variant="secondary" size="L" onClick={copy}>
                 {t('ecommerce.settings.storefrontApi.key.copy')}
               </Button>
             </Flex>
