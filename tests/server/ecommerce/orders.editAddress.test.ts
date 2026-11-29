@@ -22,6 +22,7 @@ import {
   promotionRelations,
   registerPromotionService,
 } from './helpers/promotionFakes';
+import { toShippingCountries } from './helpers/shippingCountries';
 
 const P = 'plugin::littlebox-strapi-suite.ltb-st-module-ecommerce-';
 const UIDS = {
@@ -146,7 +147,7 @@ function setup() {
   const store = { markets: ['PT', 'ES'] };
   services.EcommerceSettingsService = {
     getActiveProviders: async () => ['manual'],
-    getStoreSettings: async () => ({ markets: store.markets }),
+    getStoreSettings: async () => ({ shippingCountries: toShippingCountries(store.markets) }),
     listManualMethods: async () => methods,
     getRuntime: async () => null,
   };
@@ -279,7 +280,7 @@ describe('EcommerceOrderEditingService.shippingAddressCountries', () => {
   });
 });
 
-describe('Portugal - Ilhas (PT-ISL) in order editing', () => {
+describe('island zones in order editing', () => {
   const island = { ...address, line1: 'Rua C 3', city: 'Funchal', postalCode: '9000-001' };
 
   it('the address select offers PT for a method serving PT-ISL, never the market code', async () => {
@@ -293,10 +294,15 @@ describe('Portugal - Ilhas (PT-ISL) in order editing', () => {
     expect((await ctx.editing.shippingAddressCountries(id)).countries).toEqual(['PT']);
   });
 
-  it('moving to an island is COUNTRY_NOT_SERVED when the store sells to PT-ISL and the method does not', async () => {
+  it('moving to an island is COUNTRY_NOT_SERVED when the islands are zones and the method is unavailable there', async () => {
     const ctx = setup();
     const id = await createOrder(ctx);
     ctx.store.markets = ['PT', 'PT-ISL', 'ES'];
+    // As migrated: a method without island rates is unavailable in both island zones.
+    (ctx.methods[0].rates as any).PT = {
+      base: ctx.methods[0].rates.PT,
+      zones: { 'PT-MADEIRA': { mode: 'OFF' }, 'PT-AZORES': { mode: 'OFF' } },
+    };
     const before = JSON.stringify(ctx.tables);
     expect(
       await issues(ctx.editing.updateShippingAddress(id, { address: island }, 'user:1', 'op-isl-0001'))

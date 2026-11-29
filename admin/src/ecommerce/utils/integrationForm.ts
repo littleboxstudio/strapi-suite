@@ -26,7 +26,7 @@ export function integrationFormFromView(view: IntegrationView): IntegrationFormV
       return;
     }
     const stored = view.config[field.key] ?? field.default;
-    if (field.type === 'markets') {
+    if (field.type === 'countries') {
       values[field.key] = Array.isArray(stored) ? stored.map((code) => String(code)) : [];
       return;
     }
@@ -60,7 +60,7 @@ export function buildIntegrationPayload(
       config[field.key] = value === true;
       return;
     }
-    if (field.type === 'markets') {
+    if (field.type === 'countries') {
       config[field.key] = Array.isArray(value) ? [...value] : [];
       return;
     }
@@ -101,7 +101,7 @@ export function validateIntegrationForm(
 ): Record<string, string> {
   const errors: Record<string, string> = {};
   fields.forEach((field) => {
-    if (field.type === 'markets') {
+    if (field.type === 'countries') {
       const value = values[field.key];
       if (active && field.required && (!Array.isArray(value) || value.length === 0)) {
         errors[field.key] = 'required';

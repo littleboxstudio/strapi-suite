@@ -6,7 +6,7 @@ import type { Core } from '@strapi/strapi';
 import { giftChoiceAt, type GiftChoice, type GiftChoices } from './domain/promotions/giftChoices';
 import { EcommerceValidationError, type ValidationIssue } from './errors';
 import { isValidEmailFormat } from './domain/email';
-import { marketCountry } from './domain/markets';
+import type { ShippingCountry } from './domain/shippingCountries';
 import { manualUnitDiscount } from './domain/lineDiscounts';
 import { computeTotals, MAX_MONEY_CENTS } from './domain/orders';
 import {
@@ -367,7 +367,7 @@ export type OrderPricingDeps = {
     ): Promise<{ options: ShippingOption[]; failures: { providerId: string; code: string }[] }>;
   };
   stock(): { available(ids: number[]): Promise<Map<number, number>> };
-  getStoreSettings(): Promise<{ markets?: string[] } | null | undefined>;
+  getStoreSettings(): Promise<{ shippingCountries?: ShippingCountry[] } | null | undefined>;
   service(name: string): any;
   getDefaultLocale(): Promise<string>;
   clean(v: unknown): string;
@@ -895,7 +895,10 @@ export const createOrderPricing = (deps: OrderPricingDeps) => {
         return country;
       }
       const store = await getStoreSettings();
-      const countries: string[] = (store?.markets ?? []).map(marketCountry);
+      // An active shipping country of the store.
+      const countries: string[] = ((store?.shippingCountries ?? []) as ShippingCountry[])
+        .filter((c) => c.active)
+        .map((c) => c.country);
       if (!/^[A-Z]{2}$/.test(country) || !countries.includes(country)) {
         errors.push({ path, code: 'invalid_country' });
       }

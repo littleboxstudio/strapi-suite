@@ -161,12 +161,15 @@ const METHOD: ManualMethod = {
   id: 1,
   name: { pt: 'Correio' },
   rates: {
-    PT: [
-      { upTo: 1.5, price: 300 },
-      { upTo: null, price: 1000 },
-    ],
-    ES: [{ upTo: null, price: 500 }],
-    FR: [{ upTo: null, price: 700 }],
+    PT: {
+      base: [
+        { upTo: 1.5, price: 300 },
+        { upTo: null, price: 1000 },
+      ],
+      zones: {},
+    },
+    ES: { base: [{ upTo: null, price: 500 }], zones: {} },
+    FR: { base: [{ upTo: null, price: 700 }], zones: {} },
   },
   tax: 6,
   active: false,
@@ -210,11 +213,14 @@ describe('manual method draft', () => {
       input: {
         name: { pt: 'X' },
         rates: {
-          PT: [
-            { upTo: 1, price: 300 },
-            { upTo: null, price: 1000 },
-          ],
-          ES: [{ upTo: null, price: 550 }],
+          PT: {
+            base: [
+              { upTo: 1, price: 300 },
+              { upTo: null, price: 1000 },
+            ],
+            zones: {},
+          },
+          ES: { base: [{ upTo: null, price: 550 }], zones: {} },
         },
         tax: 23,
         active: true,
@@ -235,7 +241,7 @@ describe('manual method draft', () => {
           },
         }),
         'pt'
-      ).input?.rates?.PT[0].upTo;
+      ).input?.rates?.PT.base?.[0].upTo;
     expect(rates('1,5')).toBe(1.5);
     expect(rates('1.25')).toBe(1.25);
   });
@@ -319,9 +325,115 @@ describe('manual method draft', () => {
     });
   });
 
-  it('ignores old-shaped rates (not arrays)', () => {
+  it('ignores rates that are neither brackets nor a country rate', () => {
     const old = { ...METHOD, rates: { '1': 495 } as any };
     expect(manualMethodToDraft(old, ['pt'], 'pt', ['1', 'PT']).markets).toEqual([]);
+  });
+
+  it('reads a bare bracket list as the base (rates saved before zones)', () => {
+    const old = { ...METHOD, rates: { PT: [{ upTo: null, price: 300 }] } as any };
+    expect(manualMethodToDraft(old, ['pt'], 'pt', ['PT']).brackets.PT).toEqual([{ upTo: '', price: '3,00' }]);
+  });
+
+  describe('zones', () => {
+    const ZONES = { PT: ['PT-MADEIRA', 'PT-AZORES'] };
+    const zoned = {
+      ...METHOD,
+      rates: {
+        PT: {
+          base: [{ upTo: null, price: 590 }],
+          zones: {
+            'PT-MADEIRA': { mode: 'CUSTOM' as const, brackets: [{ upTo: null, price: 0 }] },
+            'PT-AZORES': { mode: 'OFF' as const },
+            'ES-CANARIAS': { mode: 'OFF' as const },
+          },
+        },
+      },
+    };
+
+    it('a country with zones has no base rate: its zones are read, stale ones dropped, a price of 0 stays 0', () => {
+      const draft = manualMethodToDraft(zoned, ['pt'], 'pt', ['PT'], ZONES);
+      expect(draft.noBase).toEqual({ PT: true });
+      expect(draft.brackets).toEqual({ PT: [] });
+      expect(draft.zones).toEqual({
+        PT: {
+          'PT-MADEIRA': { mode: 'CUSTOM', rows: [{ upTo: '', price: '0,00' }] },
+          'PT-AZORES': { mode: 'OFF', rows: [] },
+        },
+      });
+      expect(draftToManualMethodInput(draft, 'pt').input?.rates).toEqual({
+        PT: {
+          base: null,
+          zones: {
+            'PT-MADEIRA': { mode: 'CUSTOM', brackets: [{ upTo: null, price: 0 }] },
+            'PT-AZORES': { mode: 'OFF' },
+          },
+        },
+      });
+    });
+
+    it('a base saved before the zones becomes the rate of every zone that used it', () => {
+      const old = { ...METHOD, rates: { PT: { base: [{ upTo: null, price: 590 }], zones: { 'PT-AZORES': { mode: 'OFF' as const } } } } };
+      expect(manualMethodToDraft(old, ['pt'], 'pt', ['PT'], ZONES).zones).toEqual({
+        PT: {
+          'PT-MADEIRA': { mode: 'CUSTOM', rows: [{ upTo: '', price: '5,90' }] },
+          'PT-AZORES': { mode: 'OFF', rows: [] },
+        },
+      });
+      // Without a base, a zone that used it is unavailable.
+      const none = { ...METHOD, rates: { PT: { base: null, zones: { 'PT-AZORES': { mode: 'CUSTOM' as const, brackets: [{ upTo: null, price: 1 }] } } } } };
+      expect(manualMethodToDraft(none, ['pt'], 'pt', ['PT'], ZONES).zones.PT['PT-MADEIRA']).toEqual({ mode: 'OFF', rows: [] });
+    });
+
+    it('fill all countries fills the priced zones of a country with zones', () => {
+      const draft = manualMethodToDraft(zoned, ['pt'], 'pt', ['PT'], ZONES);
+      const filled = fillAllMarkets(draft, [{ upTo: '', price: '2' }]);
+      expect(filled.brackets.PT).toEqual([]);
+      expect(filled.zones.PT).toEqual({
+        'PT-MADEIRA': { mode: 'CUSTOM', rows: [{ upTo: '', price: '2' }] },
+        'PT-AZORES': { mode: 'OFF', rows: [] },
+      });
+    });
+
+    it('no base rate: only the zones with their own rate; none at all is required', () => {
+      const draft = base({
+        markets: ['PT'],
+        brackets: { PT: [] },
+        noBase: { PT: true },
+        zones: { PT: { 'PT-MADEIRA': { mode: 'CUSTOM', rows: [{ upTo: '', price: '9,90' }] } } },
+      });
+      expect(draftToManualMethodInput(draft, 'pt').input?.rates).toEqual({
+        PT: { base: null, zones: { 'PT-MADEIRA': { mode: 'CUSTOM', brackets: [{ upTo: null, price: 990 }] } } },
+      });
+      const none = base({ markets: ['PT'], brackets: { PT: [] }, noBase: { PT: true }, zones: { PT: { 'PT-AZORES': { mode: 'OFF', rows: [] } } } });
+      expect(draftToManualMethodInput(none, 'pt').errors).toEqual({ 'rates.PT': 'required' });
+    });
+
+    it('a specific zone needs its ranges, checked like the base', () => {
+      const draft = base({
+        markets: ['PT'],
+        brackets: { PT: [{ upTo: '', price: '1' }] },
+        zones: { PT: { 'PT-MADEIRA': { mode: 'CUSTOM', rows: [] }, 'PT-AZORES': { mode: 'CUSTOM', rows: [{ upTo: '', price: 'x' }] } } },
+      });
+      expect(draftToManualMethodInput(draft, 'pt').errors).toEqual({
+        'rates.PT.zones.PT-MADEIRA': 'required',
+        'rates.PT.zones.PT-AZORES.0.price': 'invalid_number',
+      });
+    });
+
+    it('server errors of the base map to the draft keys; zone errors keep theirs', () => {
+      expect(
+        manualMethodErrorMap([
+          { path: 'rates.PT.base.0.price', code: 'out_of_range' },
+          { path: 'rates.PT.base', code: 'required' },
+          { path: 'rates.PT.zones.PT-AZORES.0.upTo', code: 'out_of_range' },
+        ])
+      ).toEqual({
+        'rates.PT.0.price': 'out_of_range',
+        'rates.PT': 'required',
+        'rates.PT.zones.PT-AZORES.0.upTo': 'out_of_range',
+      });
+    });
   });
 
   it('shows kg with up to 3 decimals', () => {
@@ -334,7 +446,7 @@ describe('manual method draft', () => {
         ],
       },
     };
-    expect(manualMethodToDraft(m, ['pt'], 'en', ['PT']).brackets.PT.map((b) => b.upTo)).toEqual([
+    expect(manualMethodToDraft(m as any, ['pt'], 'en', ['PT']).brackets.PT.map((b) => b.upTo)).toEqual([
       '0.25',
       '12.345',
     ]);
@@ -408,10 +520,10 @@ describe('manualMethodErrorMap', () => {
   });
 });
 
-describe('markets field', () => {
+describe('countries field', () => {
   const field: ProviderField = {
-    key: 'markets',
-    type: 'markets',
+    key: 'countries',
+    type: 'countries',
     required: true,
     default: [],
     label: 'm',
@@ -429,23 +541,23 @@ describe('markets field', () => {
   });
 
   it('sends the country codes as a list of strings', () => {
-    expect(buildIntegrationPayload([field], { markets: ['PT', 'ES'] }).config.markets).toEqual([
+    expect(buildIntegrationPayload([field], { countries: ['PT', 'ES'] }).config.countries).toEqual([
       'PT',
       'ES',
     ]);
   });
 
   it('reads the stored codes', () => {
-    expect(integrationFormFromView(view({ markets: ['PT'] })).markets).toEqual(['PT']);
-    expect(integrationFormFromView(view({})).markets).toEqual([]);
+    expect(integrationFormFromView(view({ countries: ['PT'] })).countries).toEqual(['PT']);
+    expect(integrationFormFromView(view({})).countries).toEqual([]);
   });
 
-  it('requires a market only on an active integration, like any required field', () => {
-    expect(validateIntegrationForm([field], { markets: [] })).toEqual({});
-    expect(validateIntegrationForm([field], { markets: [] }, true)).toEqual({
-      markets: 'required',
+  it('requires a country only on an active integration, like any required field', () => {
+    expect(validateIntegrationForm([field], { countries: [] })).toEqual({});
+    expect(validateIntegrationForm([field], { countries: [] }, true)).toEqual({
+      countries: 'required',
     });
-    expect(validateIntegrationForm([field], { markets: ['PT'] }, true)).toEqual({});
+    expect(validateIntegrationForm([field], { countries: ['PT'] }, true)).toEqual({});
   });
 });
 
@@ -480,7 +592,7 @@ describe('showsAsRequired', () => {
       showsAsRequired({ ...base, type: 'string', format: 'path', required: true, default: '/a' })
     ).toBe(false);
     expect(showsAsRequired({ ...base, type: 'string', required: true })).toBe(true);
-    expect(showsAsRequired({ ...base, type: 'markets', required: true, default: [] })).toBe(true);
+    expect(showsAsRequired({ ...base, type: 'countries', required: true, default: [] })).toBe(true);
     expect(showsAsRequired({ ...base, type: 'string', required: false })).toBe(false);
   });
 });

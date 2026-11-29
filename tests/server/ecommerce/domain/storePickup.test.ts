@@ -8,19 +8,28 @@ import {
   STORE_PICKUP_SERVICE_ID,
   storePickupActivationIssues,
   servedStores,
-  storePickupServedMarkets,
+  storePickupServedCountries,
   StorePickupConfig,
   storesFor,
+  storePickupRates,
+  storeRegion,
+  withStoreRegions,
 } from '../../../../server/src/services/modules/ecommerce/domain/storePickup';
 
-const MARKETS = ['PT', 'PT-ISL', 'ES'];
+const MARKETS = [
+  { country: 'PT', active: true, zones: ['PT-MADEIRA', 'PT-AZORES'] },
+  { country: 'ES', active: true, zones: [] },
+];
+/** Portugal without zones. */
+const WHOLE = [{ country: 'PT', active: true, zones: [] }, { country: 'ES', active: true, zones: [] }];
+const B = (brackets: unknown) => ({ base: brackets, zones: {} });
 const RATE = [{ upTo: null, price: 0 }];
 const STORE = { name: 'Loja Porto', address: 'Rua X 1', postalCode: '4000-001', city: 'Porto' };
 
 let seq = 0;
 const ids = () => `st_${String(++seq).padStart(10, '0')}`;
 
-const normalize = (input: unknown, markets = MARKETS) => {
+const normalize = (input: unknown, markets: typeof MARKETS = WHOLE) => {
   const errors: { path: string; code: string }[] = [];
   const config = normalizeStorePickup(input, markets, errors, ids);
   return { config, errors };
@@ -60,14 +69,14 @@ describe('normalizeStorePickup', () => {
   it('normalizes names, tax and rates like DPD', () => {
     const { config: out, errors } = normalize({ name: { en: ' Pickup ', pt: '' }, tax: 6, rates: { pt: RATE } });
     expect(errors).toEqual([]);
-    expect(out).toEqual({ name: { en: 'Pickup' }, tax: 6, rates: { PT: RATE }, stores: {} });
+    expect(out).toEqual({ name: { en: 'Pickup' }, tax: 6, rates: { PT: B(RATE) }, stores: {} });
 
     expect(normalize(undefined).config).toEqual(STORE_PICKUP_DEFAULTS);
     expect(normalize({ name: {} }).config.name).toEqual({ en: 'Store pickup', pt: 'Levantamento em loja' });
     expect(normalize({ tax: 101 }).errors).toEqual([{ path: 'tax', code: 'out_of_range' }]);
     expect(normalize({ tax: 'x' }).errors).toEqual([{ path: 'tax', code: 'invalid_number' }]);
     expect(normalize({ rates: { FR: RATE } }).errors).toEqual([{ path: 'rates.FR', code: 'invalid_country' }]);
-    expect(normalize({ rates: { PT: [] } }).errors).toEqual([{ path: 'rates.PT', code: 'required' }]);
+    expect(normalize({ rates: { PT: [] } }).errors).toEqual([{ path: 'rates.PT.base', code: 'required' }]);
   });
 
   it('generates st_ ids for new stores and keeps existing ids', () => {
@@ -167,25 +176,10 @@ describe('normalizeStorePickup', () => {
     expect(atLimit.errors).toEqual([]);
   });
 
-  it('rejects a 9xxx store under PT when PT-ISL is a store market', () => {
-    const { errors } = normalize({ stores: { PT: [{ ...STORE, postalCode: '9000-001', city: 'Funchal' }] } });
-    expect(errors).toEqual([{ path: 'stores.PT.0.postalCode', code: 'STORE_MARKET_MISMATCH' }]);
-    // And a mainland store under PT-ISL.
-    expect(normalize({ stores: { 'PT-ISL': [STORE] } }).errors).toEqual([
-      { path: 'stores.PT-ISL.0.postalCode', code: 'STORE_MARKET_MISMATCH' },
-    ]);
-    const ok = normalize({ stores: { 'PT-ISL': [{ ...STORE, postalCode: '9000-001' }] } });
-    expect(ok.errors).toEqual([]);
-    expect(ok.config.stores['PT-ISL'][0].country).toBe('PT');
-  });
-
-  it('accepts a 9xxx store under PT when PT-ISL is not a store market', () => {
-    const { config: out, errors } = normalize(
-      { stores: { PT: [{ ...STORE, postalCode: '9000-001', city: 'Funchal' }] } },
-      ['PT', 'ES']
-    );
+  it('an island store is saved under Portugal (its postal code places it in a zone)', () => {
+    const { config: out, errors } = normalize({ stores: { PT: [{ ...STORE, postalCode: '9000-001', city: 'Funchal' }] } });
     expect(errors).toEqual([]);
-    expect(out.stores.PT).toHaveLength(1);
+    expect(out.stores.PT[0]).toMatchObject({ postalCode: '9000-001', country: 'PT' });
   });
 
   it('rejects more than 100 stores', () => {
@@ -194,8 +188,8 @@ describe('normalizeStorePickup', () => {
     expect(normalize({ stores: { PT: many.slice(1) } }).errors).toEqual([]);
   });
 
-  it('rejects stores for a market that is not a store market', () => {
-    expect(normalize({ stores: { FR: [STORE] } }).errors).toEqual([{ path: 'stores.FR', code: 'invalid_market' }]);
+  it('rejects stores for a country that is not a shipping country', () => {
+    expect(normalize({ stores: { FR: [STORE] } }).errors).toEqual([{ path: 'stores.FR', code: 'invalid_country' }]);
   });
 });
 
@@ -212,61 +206,173 @@ describe('readStorePickup', () => {
       rates: { PT: RATE, ES: 'bad' },
       stores: {
         PT: [stored('st_aaaaaaaaaa'), { ...stored('st_bbbbbbbbbb'), name: '' }, 'x', { ...stored('bad-id') }],
-        'not a market': [stored('st_cccccccccc')],
+        'not a country': [stored('st_cccccccccc')],
         ES: 'bad',
       },
     });
     expect(out).toEqual({
       name: { en: 'Pickup' },
       tax: 6,
-      rates: { PT: RATE },
+      rates: { PT: B(RATE) },
       stores: { PT: [stored('st_aaaaaaaaaa')] },
     });
   });
+
+  it('old PT-ISL stores are read as Portugal stores', () => {
+    const out = readStorePickup({
+      stores: { PT: [stored('st_aaaaaaaaaa')], 'PT-ISL': [stored('st_bbbbbbbbbb', { postalCode: '9000-001' })] },
+    });
+    expect(out.stores.PT.map((x) => x.id)).toEqual(['st_aaaaaaaaaa', 'st_bbbbbbbbbb']);
+    expect(out.stores['PT-ISL']).toBeUndefined();
+  });
 });
 
-describe('served markets and activation', () => {
+describe('served countries and activation', () => {
   const both = config({
-    rates: { PT: RATE, ES: RATE, 'PT-ISL': RATE },
-    stores: { PT: [stored('st_aaaaaaaaaa')], 'PT-ISL': [stored('st_bbbbbbbbbb', { postalCode: '9000-001' })] },
+    rates: { PT: B(RATE), ES: B(RATE) } as any,
+    stores: { PT: [stored('st_aaaaaaaaaa'), stored('st_bbbbbbbbbb', { postalCode: '9000-001' })] },
   });
 
-  it('served markets need rates and a store', () => {
-    expect(storePickupServedMarkets(both, MARKETS)).toEqual(['PT', 'PT-ISL']);
-    expect(storePickupServedMarkets(both, ['ES', 'PT-ISL'])).toEqual(['PT-ISL']);
-    expect(storePickupServedMarkets(config({ stores: { PT: [stored('st_aaaaaaaaaa')] } }), MARKETS)).toEqual([]);
-    expect(storePickupServedMarkets(config({ rates: { PT: RATE } }), MARKETS)).toEqual([]);
+  it('served countries need a rate and a store, and an active country', () => {
+    expect(storePickupServedCountries(both, MARKETS)).toEqual(['PT']);
+    expect(storePickupServedCountries(both, [{ ...MARKETS[0], active: false }, MARKETS[1]])).toEqual([]);
+    expect(storePickupServedCountries(config({ stores: { PT: [stored('st_aaaaaaaaaa')] } }), MARKETS)).toEqual([]);
+    expect(storePickupServedCountries(config({ rates: { PT: B(RATE) } as any }), MARKETS)).toEqual([]);
   });
 
-  it('activation issues when no market has rates and stores', () => {
+  it('activation issues when no country has a rate and stores', () => {
     expect(storePickupActivationIssues(both, MARKETS)).toEqual([]);
-    expect(storePickupActivationIssues(config({ rates: { PT: RATE } }), MARKETS)).toEqual([
-      { path: 'rates', code: 'NO_MARKET_WITH_STORES' },
+    expect(storePickupActivationIssues(config({ rates: { PT: B(RATE) } as any }), MARKETS)).toEqual([
+      { path: 'rates', code: 'NO_COUNTRY_WITH_STORES' },
     ]);
-    expect(storePickupActivationIssues(both, ['ES'])).toEqual([{ path: 'rates', code: 'NO_MARKET_WITH_STORES' }]);
+    expect(storePickupActivationIssues(both, [MARKETS[1]])).toEqual([{ path: 'rates', code: 'NO_COUNTRY_WITH_STORES' }]);
   });
 
-  it('storesFor returns the market stores or none', () => {
-    expect(storesFor(both, 'PT')).toEqual([stored('st_aaaaaaaaaa')]);
+  it('storesFor returns the country stores or none', () => {
+    expect(storesFor(both, 'PT').map((x) => x.id)).toEqual(['st_aaaaaaaaaa', 'st_bbbbbbbbbb']);
     expect(storesFor(both, 'ES')).toEqual([]);
   });
 });
 
 describe('servedStores', () => {
-  const stranded = config({
-    rates: { PT: RATE },
+  const pt = config({
+    rates: { PT: B(RATE) } as any,
     stores: { PT: [stored('st_aaaaaaaaaa'), stored('st_bbbbbbbbbb', { postalCode: '9000-001' })] },
   });
 
-  it('drops the stores whose postcode is no longer in the market', () => {
-    expect(servedStores(stranded, 'PT', ['PT']).map((s) => s.id)).toEqual(['st_aaaaaaaaaa', 'st_bbbbbbbbbb']);
-    expect(servedStores(stranded, 'PT', MARKETS).map((s) => s.id)).toEqual(['st_aaaaaaaaaa']);
-    expect(servedStores(stranded, 'PT-ISL', MARKETS)).toEqual([]);
+  it('with island zones, mainland stores serve the mainland and island stores their island', () => {
+    expect(servedStores(pt, { country: 'PT', effectiveZone: null }, MARKETS).map((x) => x.id)).toEqual(['st_aaaaaaaaaa']);
+    expect(servedStores(pt, { country: 'PT', effectiveZone: 'PT-MADEIRA' }, MARKETS).map((x) => x.id)).toEqual([
+      'st_bbbbbbbbbb',
+    ]);
+    expect(servedStores(pt, { country: 'PT', effectiveZone: 'PT-AZORES' }, MARKETS)).toEqual([]);
   });
 
-  it('a market is served only with a served store', () => {
-    const only = config({ rates: { PT: RATE }, stores: { PT: [stored('st_bbbbbbbbbb', { postalCode: '9000-001' })] } });
-    expect(storePickupServedMarkets(only, ['PT'])).toEqual(['PT']);
-    expect(storePickupServedMarkets(only, MARKETS)).toEqual([]);
+  it('without zones, every store of the country is offered', () => {
+    expect(servedStores(pt, { country: 'PT', effectiveZone: null }, WHOLE).map((x) => x.id)).toEqual([
+      'st_aaaaaaaaaa',
+      'st_bbbbbbbbbb',
+    ]);
+  });
+});
+
+describe('countries with zones: a rate and stores per zone', () => {
+  /** Portugal priced per zone (Mainland, Madeira); Spain as a whole. */
+  const ZONED = [
+    { country: 'PT', active: true, zones: ['PT-CONTINENTAL', 'PT-MADEIRA'] },
+    { country: 'ES', active: true, zones: [] },
+  ];
+  const LISBOA = { ...STORE, name: 'Loja Lisboa', postalCode: '1500-001', city: 'Lisboa' };
+  const FUNCHAL = { ...STORE, name: 'Loja Funchal', postalCode: '9000-001', city: 'Funchal' };
+  const CUSTOM = { mode: 'CUSTOM', brackets: RATE };
+
+  it('accepts a rate per zone with stores, and unavailable zones without stores', () => {
+    const { config: out, errors } = normalize(
+      {
+        rates: { PT: { base: null, zones: { 'PT-CONTINENTAL': CUSTOM, 'PT-MADEIRA': { mode: 'OFF' } } } },
+        stores: { PT: [{ ...LISBOA, zone: 'PT-CONTINENTAL' }] },
+      },
+      ZONED
+    );
+    expect(errors).toEqual([]);
+    expect(out.rates.PT).toEqual({ base: null, zones: { 'PT-CONTINENTAL': CUSTOM, 'PT-MADEIRA': { mode: 'OFF' } } });
+    expect(out.stores.PT[0]).not.toHaveProperty('zone');
+  });
+
+  it('refuses a base rate: each zone has its own', () => {
+    const { errors } = normalize(
+      { rates: { PT: { base: RATE, zones: { 'PT-CONTINENTAL': CUSTOM } } }, stores: { PT: [LISBOA] } },
+      ZONED
+    );
+    expect(errors).toEqual([{ path: 'rates.PT.base', code: 'zone_rates_only' }]);
+  });
+
+  it('a zone without a store cannot have a rate; a zone with stores needs one', () => {
+    const { errors } = normalize(
+      { rates: { PT: { base: null, zones: { 'PT-MADEIRA': CUSTOM } } }, stores: { PT: [LISBOA] } },
+      ZONED
+    );
+    expect(errors).toEqual([
+      { path: 'rates.PT.zones.PT-CONTINENTAL', code: 'required' },
+      { path: 'rates.PT.zones.PT-MADEIRA', code: 'no_store' },
+    ]);
+  });
+
+  it("a store's postal code must be in its zone, and in one of the country's zones", () => {
+    const { errors } = normalize(
+      {
+        rates: { PT: { base: null, zones: { 'PT-CONTINENTAL': CUSTOM, 'PT-MADEIRA': CUSTOM } } },
+        stores: {
+          PT: [
+            { ...LISBOA, zone: 'PT-MADEIRA' },
+            { ...FUNCHAL, zone: 'PT-MADEIRA' },
+            { ...STORE, postalCode: '9500-001', city: 'Ponta Delgada' },
+          ],
+        },
+      },
+      ZONED
+    );
+    expect(errors).toEqual([
+      { path: 'stores.PT.0.postalCode', code: 'postal_code_not_in_zone' },
+      { path: 'stores.PT.2.postalCode', code: 'outside_zones' },
+    ]);
+  });
+
+  it('withStoreRegions gives the admin each store with its catalog zone', () => {
+    const out = withStoreRegions(config({ stores: { PT: [stored('st_aaaaaaaaaa', { postalCode: '9000-001' })] } }));
+    expect(out.stores.PT[0]).toEqual({ ...stored('st_aaaaaaaaaa', { postalCode: '9000-001' }), zone: 'PT-MADEIRA' });
+  });
+
+  it('storeRegion is the catalog zone of the postal code', () => {
+    expect(storeRegion(stored('st_aaaaaaaaaa', { postalCode: '9000-001' }))).toBe('PT-MADEIRA');
+    expect(storeRegion(stored('st_aaaaaaaaaa'))).toBe('PT-CONTINENTAL');
+    expect(storeRegion(stored('st_aaaaaaaaaa', { country: 'DE', postalCode: '10115' }))).toBeNull();
+  });
+
+  it('storePickupRates: a base saved before the zones prices the zones with stores; the others are unavailable', () => {
+    const legacy = config({
+      rates: { PT: B(RATE), ES: B(RATE) } as any,
+      stores: { PT: [stored('st_aaaaaaaaaa', { postalCode: '1500-001' })] },
+    });
+    expect(storePickupRates(legacy, ZONED)).toEqual({
+      PT: { base: null, zones: { 'PT-CONTINENTAL': CUSTOM, 'PT-MADEIRA': { mode: 'OFF' } } },
+      ES: B(RATE),
+    });
+    // A zone's own rate stays; a zone that lost its stores is unavailable.
+    const own = config({
+      rates: { PT: { base: null, zones: { 'PT-MADEIRA': CUSTOM, 'PT-CONTINENTAL': { mode: 'CUSTOM', brackets: [{ upTo: null, price: 300 }] } } } } as any,
+      stores: { PT: [stored('st_aaaaaaaaaa', { postalCode: '1500-001' })] },
+    });
+    expect(storePickupRates(own, ZONED).PT).toEqual({
+      base: null,
+      zones: { 'PT-CONTINENTAL': { mode: 'CUSTOM', brackets: [{ upTo: null, price: 300 }] }, 'PT-MADEIRA': { mode: 'OFF' } },
+    });
+  });
+
+  it('a country is served only when a zone has a rate and a store', () => {
+    const lisboa = config({ rates: { PT: B(RATE) } as any, stores: { PT: [stored('st_aaaaaaaaaa', { postalCode: '1500-001' })] } });
+    expect(storePickupServedCountries(lisboa, ZONED)).toEqual(['PT']);
+    // Only Madeira is a zone: the Lisbon store is outside every zone, so nothing is offered.
+    expect(storePickupServedCountries(lisboa, [{ country: 'PT', active: true, zones: ['PT-MADEIRA'] }])).toEqual([]);
   });
 });

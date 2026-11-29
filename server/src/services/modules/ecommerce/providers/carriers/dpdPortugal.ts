@@ -1,6 +1,7 @@
 import { DPD_SERVICE_IDS, readDpdServices } from '../../domain/dpdServices';
 import type { DpdServiceId } from '../../domain/dpdServices';
-import { orderWeightGrams, priceForWeight } from '../../domain/shippingRates';
+import { orderWeightGrams, selectRate } from '../../domain/shippingRates';
+import { shippingDestination } from '../../domain/shippingCountries';
 import { EcommerceCarrierError } from '../../errors';
 import { str } from '../http';
 import type { ShippingOption } from '../../shipping';
@@ -54,16 +55,17 @@ export function createDpdPortugalAdapter(
 
     async quote(req, rt) {
       const services = readDpdServices(rt.config.services);
-      const market = req.market ?? req.country;
+      // Called alone (no destination from the shipping service): the request country, whole territory.
+      const countries = req.countries ?? [{ country: req.country, active: true, zones: [] }];
+      const dest = req.destination ?? shippingDestination(countries, req.country, req.postalCode);
       const grams = orderWeightGrams(req.items);
       const options: ShippingOption[] = [];
       for (const serviceId of DPD_SERVICE_IDS) {
         const service = services[serviceId];
         if (!service.active) continue;
-        const brackets = service.rates[market];
-        if (!Array.isArray(brackets)) continue;
-        const price = priceForWeight(brackets, grams);
-        if (price === null) continue;
+        const choice = selectRate(service.rates, dest, grams);
+        if (!choice.ok) continue;
+        const price = choice.price;
         const name =
           service.name[req.locale] ||
           (req.defaultLocale ? service.name[req.defaultLocale] : undefined) ||
@@ -74,6 +76,7 @@ export function createDpdPortugalAdapter(
           name,
           price,
           tax: service.tax,
+          zoneRate: choice.zoneRate,
           ...(serviceId === 'PICKUP' ? { requiresPickupPoint: true } : {}),
         });
       }

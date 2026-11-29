@@ -5,14 +5,14 @@ import dpdPortugal from './definitions/dpd-portugal';
 import manual from './definitions/manual';
 import storePickup from './definitions/store-pickup';
 import resend from './definitions/resend';
-import { ISLANDS_MARKET } from '../domain/markets';
+import { isCountry } from '../domain/shippingCountries';
 
 export type ProviderCategory = 'payment' | 'billing' | 'carrier' | 'email';
 
 export type ProviderField = {
   key: string;
-  /** `markets`: a list of market codes (`string[]`: ISO countries or `PT-ISL`), each one a store market. */
-  type: 'string' | 'secret' | 'boolean' | 'number' | 'select' | 'markets';
+  /** `countries`: a list of ISO countries (`string[]`), each one a shipping country of the store. */
+  type: 'string' | 'secret' | 'boolean' | 'number' | 'select' | 'countries';
   required: boolean;
   default?: unknown;
   options?: string[];
@@ -125,11 +125,11 @@ export function validateProviderInput(
       if (field.required && typeof value !== 'boolean') issues.push({ path, code: 'required' });
       continue;
     }
-    if (field.type === 'markets') {
-      // An empty list counts as empty; membership in the store markets is checked by the settings service.
+    if (field.type === 'countries') {
+      // An empty list counts as empty; membership in the shipping countries is checked by the settings service.
       if (value === undefined || value === null || (Array.isArray(value) && value.length === 0)) {
         if (field.required) issues.push({ path, code: 'required' });
-      } else if (!Array.isArray(value) || !value.every((c) => typeof c === 'string' && (/^[A-Z]{2}$/.test(c) || c === ISLANDS_MARKET))) {
+      } else if (!Array.isArray(value) || !value.every((c) => isCountry(c))) {
         issues.push({ path, code: 'invalid_country' });
       }
       continue;

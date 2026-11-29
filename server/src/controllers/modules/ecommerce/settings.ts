@@ -6,6 +6,7 @@ import { STRIPE_WEBHOOK_EVENTS } from '../../../services/modules/ecommerce/strip
 import { STRIPE_WEBHOOK_SUBPATH } from '../../../middlewares/ecommerceRawBody';
 import { handleDomainError as handleSharedDomainError } from './errors';
 import { MAX_LOGO_BYTES } from '../../../services/modules/ecommerce/domain/imageProcessing';
+import { withStoreRegions } from '../../../services/modules/ecommerce/domain/storePickup';
 
 const EcommerceSettingsController = ({ strapi }: { strapi: Core.Strapi }) => {
   const service = (name: string): any => strapi.plugin(PLUGIN_ID).service(name);
@@ -143,8 +144,12 @@ const EcommerceSettingsController = ({ strapi }: { strapi: Core.Strapi }) => {
       respond(ctx, () => settings().deleteManualMethod(Number(ctx.params.id), userId(ctx)), true),
     getDpdServices: (ctx: any) => respond(ctx, () => settings().getDpdServices()),
     saveDpdServices: (ctx: any) => respond(ctx, () => settings().saveDpdServices(body(ctx), userId(ctx))),
-    getStorePickup: (ctx: any) => respond(ctx, () => settings().getStorePickup()),
-    saveStorePickup: (ctx: any) => respond(ctx, () => settings().saveStorePickup(body(ctx), userId(ctx))),
+    getStorePickup: (ctx: any) => respond(ctx, async () => withStoreRegions(await settings().getStorePickup())),
+    saveStorePickup: (ctx: any) =>
+      respond(ctx, async () => {
+        const saved = await settings().saveStorePickup(body(ctx), userId(ctx));
+        return { ...saved, config: withStoreRegions(saved.config) };
+      }),
 
     /** The cron log: the newest 50 runs of the scheduled jobs. */
     listCronRuns: (ctx: any) => respond(ctx, () => service('EcommerceCronRunService').list()),

@@ -900,19 +900,16 @@ describe('EcommerceStorefrontController', () => {
       expect((await t.call('listCollections', { query: { page: '0' } })).status).toBe(400);
     });
 
-    it('GET /markets answers the markets and countries in the request locale', async () => {
+    it('GET /shipping/countries answers the countries in the request locale and the currency', async () => {
       const t = setup();
-      const markets = {
-        countries: [{ code: 'PT', name: 'Portugal', shipping: true }],
-        markets: [{ code: 'PT', country: 'PT', shipping: true }],
-      };
-      const storefrontMarkets = vi.fn(async (_locale: string) => markets);
-      t.c.services.EcommerceShippingService.storefrontMarkets = storefrontMarkets;
-      const ctx = await t.call('listMarkets', { query: { locale: 'pt' } });
+      const answer = { countries: [{ code: 'PT', name: 'Portugal', shipping: true }], currency: 'EUR' };
+      const storefrontCountries = vi.fn(async (_locale: string) => answer);
+      t.c.services.EcommerceShippingService.storefrontCountries = storefrontCountries;
+      const ctx = await t.call('listShippingCountries', { query: { locale: 'pt' } });
       expect(ctx.status).toBe(200);
-      expect(ctx.body).toEqual(markets);
-      expect(storefrontMarkets).toHaveBeenCalledWith('pt');
-      expect((await t.call('listMarkets', { query: { locale: 'xx' } })).status).toBe(400);
+      expect(ctx.body).toEqual(answer);
+      expect(storefrontCountries).toHaveBeenCalledWith('pt');
+      expect((await t.call('listShippingCountries', { query: { locale: 'xx' } })).status).toBe(400);
     });
 
     it('GET /products with an unknown locale → 400', async () => {

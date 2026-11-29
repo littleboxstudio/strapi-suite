@@ -28,6 +28,7 @@ import {
   type InvoiceDraft,
 } from '../../../server/src/services/modules/ecommerce/providers/billing';
 import { setupCommerce, UIDS, type Commerce } from './helpers/commerceSetup';
+import { toShippingCountries } from './helpers/shippingCountries';
 
 /**
  * Promotional gifts (zero-value invoiced lines) as INVOICED refund elements: valued 0, their units
@@ -97,7 +98,7 @@ const giftOrder = async () => {
   const baseRuntime = settings.getRuntime;
   settings.getRuntime = async (id: string) =>
     id === 'fakebill' ? { config: {}, secrets: {}, active: true } : baseRuntime(id);
-  settings.getStoreSettings = async () => ({ markets: ['PT'], timezone: 'Europe/Lisbon' });
+  settings.getStoreSettings = async () => ({ shippingCountries: toShippingCountries(['PT']), timezone: 'Europe/Lisbon' });
   const t = c.tables;
   t[UIDS.variant].find((v) => v.id === 10).stock = 50;
   t[UIDS.product].push({ id: 3, active: true });

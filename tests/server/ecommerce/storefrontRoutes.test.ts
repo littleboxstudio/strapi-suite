@@ -20,7 +20,7 @@ const EXPECTED: Expected[] = [
   ['GET', '/ecommerce/storefront/cart', 'getCart'],
   ['POST', '/ecommerce/storefront/cart/quote', 'quoteCart'],
   ['GET', '/ecommerce/storefront/shipping/pickup-points', 'pickupPoints'],
-  ['GET', '/ecommerce/storefront/markets', 'listMarkets'],
+  ['GET', '/ecommerce/storefront/shipping/countries', 'listShippingCountries'],
   ['POST', '/ecommerce/storefront/discounts/apply', 'applyDiscount'],
   ['POST', '/ecommerce/storefront/store-credit/check', 'checkStoreCredit'],
   ['POST', '/ecommerce/storefront/checkout/email-verification', 'requestEmailVerification'],

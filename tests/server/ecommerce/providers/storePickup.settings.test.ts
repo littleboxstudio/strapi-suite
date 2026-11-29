@@ -13,7 +13,7 @@ const STORE = { name: 'Loja Porto', address: 'Rua X 1', postalCode: '4000-001', 
 
 const withMarkets = async () => {
   const ctx = makeStrapi();
-  await ctx.service.updateStoreSettings({ markets: ['PT', 'PT-ISL', 'ES'] });
+  await ctx.service.updateStoreSettings({ shippingCountries: [{ country: 'PT', active: true, zones: [] }, { country: 'ES', active: true, zones: [] }] } as any);
   return ctx;
 };
 
@@ -33,12 +33,12 @@ describe('Store pickup settings', () => {
     expect(await service.getStorePickup()).toEqual(STORE_PICKUP_DEFAULTS);
   });
 
-  it('findStore finds a store of the market in the current config', async () => {
+  it('findStore finds a store of the country in the current config', async () => {
     const { service } = await withMarkets();
     const res = await service.saveStorePickup({ rates: { PT: RATE }, stores: { PT: [STORE] } });
     const id = res.config.stores.PT[0].id;
     expect(await service.findStore('PT', id)).toEqual(res.config.stores.PT[0]);
-    expect(await service.findStore('PT-ISL', id)).toBeNull();
+    expect(await service.findStore('ES', id)).toBeNull();
     expect(await service.findStore('PT', 'st_unknown000')).toBeNull();
   });
 
@@ -69,7 +69,7 @@ describe('Store pickup settings', () => {
     expect(await service.getStorePickup()).toEqual(STORE_PICKUP_DEFAULTS);
   });
 
-  it('saving without served markets turns the module off', async () => {
+  it('saving without served countries turns the module off', async () => {
     const { service } = await withMarkets();
     await service.saveStorePickup({ rates: { PT: RATE }, stores: { PT: [STORE] } });
     await service.setActive(ID, true);
@@ -81,15 +81,15 @@ describe('Store pickup settings', () => {
     expect((await service.getRuntime(ID))!.active).toBe(false);
   });
 
-  it('activating without stores is refused with NO_MARKET_WITH_STORES', async () => {
+  it('activating without stores is refused with NO_COUNTRY_WITH_STORES', async () => {
     const { service } = await withMarkets();
     let err: any = await service.setActive(ID, true).catch((e) => e);
     expect(err).toBeInstanceOf(EcommerceValidationError);
-    expect(err.errors).toEqual([{ path: 'rates', code: 'NO_MARKET_WITH_STORES' }]);
+    expect(err.errors).toEqual([{ path: 'rates', code: 'NO_COUNTRY_WITH_STORES' }]);
 
     await service.saveStorePickup({ rates: { PT: RATE }, stores: { ES: [{ ...STORE, postalCode: '28001' }] } });
     err = await service.setActive(ID, true).catch((e) => e);
-    expect(err.errors).toEqual([{ path: 'rates', code: 'NO_MARKET_WITH_STORES' }]);
+    expect(err.errors).toEqual([{ path: 'rates', code: 'NO_COUNTRY_WITH_STORES' }]);
 
     await service.saveStorePickup({ rates: { PT: RATE }, stores: { PT: [STORE] } });
     expect((await service.setActive(ID, true)).active).toBe(true);
@@ -105,33 +105,39 @@ describe('Store pickup settings', () => {
     expect(await service.getStorePickup()).toEqual(config);
   });
 
-  it('removing a store market used by store pickup fails with MARKET_IN_USE', async () => {
+  it('removing a country with stores or rates fails with COUNTRY_IN_USE', async () => {
     const { service } = await withMarkets();
-    await service.saveStorePickup({ stores: { 'PT-ISL': [{ ...STORE, postalCode: '9000-001' }] } });
-    const err: any = await service.updateStoreSettings({ markets: ['PT', 'ES'] }).catch((e) => e);
-    expect(err.errors).toEqual([{ path: 'markets', code: 'MARKET_IN_USE', detail: 'Store pickup' }]);
-    await service.saveStorePickup({ rates: { ES: RATE } });
-    const err2: any = await service.updateStoreSettings({ markets: ['PT', 'PT-ISL'] }).catch((e) => e);
-    expect(err2.errors).toEqual([{ path: 'markets', code: 'MARKET_IN_USE', detail: 'Store pickup' }]);
-    await expect(service.updateStoreSettings({ markets: ['PT', 'ES'] })).resolves.toMatchObject({
-      markets: ['PT', 'ES'],
-    });
+    await service.saveStorePickup({ stores: { ES: [{ ...STORE, postalCode: '28001', city: 'Madrid' }] } });
+    const err: any = await service
+      .updateStoreSettings({ shippingCountries: [{ country: 'PT', zones: ['PT-MADEIRA', 'PT-AZORES'] }] } as any)
+      .catch((e) => e);
+    expect(err.errors).toEqual([{ path: 'shippingCountries.ES', code: 'COUNTRY_IN_USE', detail: 'Store pickup' }]);
+    await service.saveStorePickup({ stores: {} });
+    await expect(
+      service.updateStoreSettings({ shippingCountries: [{ country: 'PT', zones: ['PT-MADEIRA', 'PT-AZORES'] }] } as any)
+    ).resolves.toMatchObject({ shippingCountries: [{ country: 'PT' }] });
   });
 });
 
-describe('Store pickup stores outside their market', () => {
-  it('findStore ignores a PT store with a 9xxx postcode once PT-ISL is a store market', async () => {
+describe('Store pickup stores and zones', () => {
+  it('findStore finds any store of the country, island ones included', async () => {
     const ctx = makeStrapi();
-    await ctx.service.updateStoreSettings({ markets: ['PT'] });
+    await ctx.service.updateStoreSettings({ shippingCountries: [{ country: 'PT', zones: ['PT-CONTINENTAL', 'PT-MADEIRA'] }] } as any);
+    const CUSTOM = { mode: 'CUSTOM', brackets: RATE };
     const res = await ctx.service.saveStorePickup({
-      rates: { PT: RATE },
+      rates: { PT: { base: null, zones: { 'PT-CONTINENTAL': CUSTOM, 'PT-MADEIRA': CUSTOM } } },
       stores: { PT: [STORE, { ...STORE, name: 'Loja Funchal', postalCode: '9000-001', city: 'Funchal' }] },
     });
     const [porto, funchal] = res.config.stores.PT;
     expect(await ctx.service.findStore('PT', funchal.id)).toEqual(funchal);
-    await ctx.service.updateStoreSettings({ markets: ['PT', 'PT-ISL'] });
-    expect(await ctx.service.findStore('PT', funchal.id)).toBeNull();
-    expect(await ctx.service.findStore('PT-ISL', funchal.id)).toBeNull();
     expect(await ctx.service.findStore('PT', porto.id)).toEqual(porto);
+  });
+
+  it('a country with zones is priced per zone: a base rate is refused', async () => {
+    const ctx = makeStrapi();
+    await ctx.service.updateStoreSettings({ shippingCountries: [{ country: 'PT', zones: ['PT-CONTINENTAL'] }] } as any);
+    await expect(ctx.service.saveStorePickup({ rates: { PT: RATE }, stores: { PT: [STORE] } })).rejects.toMatchObject({
+      errors: expect.arrayContaining([{ path: 'rates.PT.base', code: 'zone_rates_only' }]),
+    });
   });
 });

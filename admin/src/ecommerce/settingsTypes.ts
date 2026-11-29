@@ -6,8 +6,8 @@ export type StoreSettings = {
   brandColor: string;
   storefrontUrl: string | null;
   timezone: string;
-  /** Countries where the store sells; shipping rates are set per market. */
-  markets: string[];
+  /** Where the store ships, with the zones chosen per country (Settings → Shipping → Shipping zones). */
+  shippingCountries: ShippingCountry[];
   supportEmail: string | null;
   /**
    * Storefront (BFF) API; optional here so older payloads and fixtures still type-check.
@@ -27,7 +27,13 @@ export type CustomerAccountsMode = 'GUEST_ONLY' | 'REGISTERED_ONLY' | 'BOTH';
 export type AccountsReadiness = { pepperConfigured: boolean; keyConfigured: boolean };
 
 /** What PUT /store accepts: the logo and the storefront token have their own endpoints. */
-export type StoreSettingsInput = Omit<StoreSettings, 'logo' | 'storefrontApiTokenId' | 'accountsReadiness'>;
+export type StoreSettingsInput = Omit<
+  StoreSettings,
+  'logo' | 'storefrontApiTokenId' | 'accountsReadiness' | 'shippingCountries'
+> & {
+  /** Saved from Settings → Shipping → Shipping zones (General never sends it). */
+  shippingCountries?: ShippingCountry[];
+};
 
 /** The storefront (BFF) API token as the admin sees it: never its value. */
 export type StorefrontTokenView = {
@@ -57,8 +63,8 @@ export type ProviderCategory = 'payment' | 'billing' | 'carrier' | 'email';
 
 export type ProviderField = {
   key: string;
-  /** `markets`: a list of upper-case country codes (`string[]`). */
-  type: 'string' | 'secret' | 'boolean' | 'number' | 'select' | 'markets';
+  /** `countries`: a list of upper-case country codes (`string[]`), each a shipping country. */
+  type: 'string' | 'secret' | 'boolean' | 'number' | 'select' | 'countries';
   required: boolean;
   default?: unknown;
   options?: string[];
@@ -111,13 +117,23 @@ export type ConnectionResult = {
 /** `upTo` in kg (at most 3 decimals; null = no upper limit, last bracket only); `price` in cents (VAT included). */
 export type WeightBracket = { upTo: number | null; price: number };
 
-export type MarketRates = Record<string, WeightBracket[]>;
+/** A zone's own rate for a method: specific brackets, or unavailable there. Absent = inherit the base. */
+export type ZoneRate = { mode: 'CUSTOM'; brackets: WeightBracket[] } | { mode: 'OFF' };
+
+/** `base` null = the method serves only the zones with a CUSTOM rate. */
+export type CountryRates = { base: WeightBracket[] | null; zones: Record<string, ZoneRate> };
+
+/** Key = ISO country (a shipping country of the store). */
+export type ShippingRates = Record<string, CountryRates>;
+
+/** A country the store ships to, with the catalog zones chosen for it (none = whole territory). */
+export type ShippingCountry = { country: string; active: boolean; zones: string[] };
 
 export type ManualMethod = {
   id: number;
   name: Record<string, string>;
   /** Weight brackets per country (upper-case code); a country without one is not served. */
-  rates: MarketRates;
+  rates: ShippingRates;
   tax: number;
   active: boolean;
   position: number;
@@ -136,7 +152,7 @@ export type DpdService = {
   /** VAT rate (%). */
   tax: number;
   /** Weight brackets per store market; a market without one has no such service. */
-  rates: MarketRates;
+  rates: ShippingRates;
 };
 
 export type DpdServices = Record<DpdServiceId, DpdService>;
@@ -153,6 +169,8 @@ export type PickupStore = {
   postalCode: string;
   city: string;
   country: string;
+  /** The catalog zone of its postal code (sent by the server to the admin; null without zones). */
+  zone?: string | null;
 };
 
 /** The Store pickup module (stored in the `store-pickup` integration config). */
@@ -161,8 +179,8 @@ export type StorePickupConfig = {
   /** VAT rate (%). */
   tax: number;
   /** Weight brackets per store market; a market without one is not served. */
-  rates: MarketRates;
-  /** Stores per store market; a market with rates and no store is not served. */
+  rates: ShippingRates;
+  /** Stores per shipping country; a country with rates and no store is not served. */
   stores: Record<string, PickupStore[]>;
 };
 
@@ -173,7 +191,7 @@ export type StorePickupInput = Omit<StorePickupConfig, 'stores'> & {
   stores: Record<string, PickupStoreInput[]>;
 };
 
-/** PUT result: the integration is turned off when no market has rates and a store. */
+/** PUT result: the integration is turned off when no country has a rate and a store. */
 export type StorePickupSaveResult = { config: StorePickupConfig; active: boolean };
 
 export type EmailTemplateType =
@@ -261,9 +279,10 @@ export type SettingsFieldError = {
     | 'out_of_range'
     | 'invalid_number'
     | 'invalid_option'
-    | 'MARKET_IN_USE'
+    | 'COUNTRY_IN_USE'
+    | 'ZONE_IN_USE'
     | (string & {});
-  /** Extra context, e.g. the method or provider name of `MARKET_IN_USE`. */
+  /** Extra context, e.g. the method or provider name of `COUNTRY_IN_USE` / `ZONE_IN_USE`. */
   detail?: string;
 };
 

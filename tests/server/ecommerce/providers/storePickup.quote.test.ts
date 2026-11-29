@@ -3,6 +3,7 @@ import EcommerceShippingService, {
   __resetCarrierQuotersForTests,
   getCarrierAdapter,
 } from '../../../../server/src/services/modules/ecommerce/shipping';
+import { toShippingCountries } from '../helpers/shippingCountries';
 
 const ID = 'store-pickup';
 const store = (n: string, over: Record<string, unknown> = {}) => ({
@@ -32,7 +33,7 @@ function setup(opts: { cfg?: Record<string, unknown>; markets?: string[] } = {})
   const runtime = { config: opts.cfg ?? config(), secrets: {}, active: true };
   const settings = {
     listManualMethods: async () => [],
-    getStoreSettings: async () => ({ markets: opts.markets ?? ['PT', 'PT-ISL', 'ES'] }),
+    getStoreSettings: async () => ({ shippingCountries: toShippingCountries(opts.markets ?? ['PT', 'PT-ISL', 'ES']) }),
     getActiveProviders: async () => [ID],
     getRuntime: async (id: string) => (id === ID ? runtime : null),
   };
@@ -93,12 +94,12 @@ describe('Store pickup quotes', () => {
     expect((await setup().quote(req({ items: [item(6)] }))).options).toEqual([]);
   });
 
-  it('uses the PT-ISL market for a 9xxx address when PT-ISL is a store market', async () => {
+  it('a Madeira address gets the Madeira stores when the island zones are configured', async () => {
     const { options } = await setup().quote(req({ postalCode: '9000-001' }));
     expect(options[0].pickupPoints!.map((p) => p.id)).toEqual(['st_islaaaaaaa']);
-    // Without PT-ISL as a store market the same address is mainland PT.
-    const mainland = await setup({ markets: ['PT'] }).quote(req({ postalCode: '9000-001' }));
-    expect(mainland.options[0].pickupPoints).toHaveLength(2);
+    // Without zones every store of Portugal is offered (the stores belong to the country).
+    const whole = await setup({ markets: ['PT'] }).quote(req({ postalCode: '9000-001' }));
+    expect(whole.options[0].pickupPoints).toHaveLength(3);
   });
 
   it("name in locale, default locale, then 'Store pickup'", async () => {
@@ -110,19 +111,19 @@ describe('Store pickup quotes', () => {
   });
 });
 
-describe('Store pickup quotes: stores outside their market', () => {
-  // Saved under PT before PT-ISL became a store market.
+describe('Store pickup quotes: stores and zones', () => {
+  // Island stores saved under Portugal.
   const strandedCfg = () =>
     config({ rates: { PT: BRACKETS }, stores: { PT: [store('one'), store('nine', { postalCode: '9000-001' })] } });
 
-  it('a PT store with a 9xxx postcode is not offered once PT-ISL is a store market', async () => {
+  it('an island store is not offered to the mainland once the island zones are configured', async () => {
     const { options } = await setup({ cfg: strandedCfg() }).quote(req());
     expect(options[0].pickupPoints!.map((p) => p.id)).toEqual(['st_oneaaaaaaa']);
     const before = await setup({ cfg: strandedCfg(), markets: ['PT'] }).quote(req());
     expect(before.options[0].pickupPoints!.map((p) => p.id)).toEqual(['st_oneaaaaaaa', 'st_nineaaaaaa']);
   });
 
-  it('a market whose only stores left it is not served', async () => {
+  it('a destination zone without stores of its own is not served', async () => {
     const cfg = config({ rates: { PT: BRACKETS }, stores: { PT: [store('nine', { postalCode: '9000-001' })] } });
     expect((await setup({ cfg }).quote(req())).options).toEqual([]);
   });

@@ -1,5 +1,6 @@
 import type { DpdService, DpdServiceId, DpdServices, SettingsFieldError } from '../settingsTypes';
 import {
+  draftRatePath,
   draftToManualMethodInput,
   manualMethodToDraft,
   type ManualMethodDraft,
@@ -7,24 +8,25 @@ import {
 
 export const DPD_SERVICE_IDS: readonly DpdServiceId[] = ['EXPRESS', 'PICKUP'];
 
-/** The markets DPD Pickup serves: mainland Portugal and the islands. */
-const PICKUP_MARKETS: readonly string[] = ['PT', 'PT-ISL'];
+/** The countries DPD Pickup serves: Portugal (mainland and islands). */
+const PICKUP_COUNTRIES: readonly string[] = ['PT'];
 
-/** The store markets a service may have prices for: PICKUP only PT and PT-ISL. */
+/** The shipping countries a service may have prices for: PICKUP only Portugal. */
 export function dpdServiceMarkets(id: DpdServiceId, markets: string[]): string[] {
-  return id === 'PICKUP' ? markets.filter((m) => PICKUP_MARKETS.includes(m)) : markets;
+  return id === 'PICKUP' ? markets.filter((m) => PICKUP_COUNTRIES.includes(m)) : markets;
 }
 
-/** Error code per path: `<ID>.name.<locale>`, `<ID>.tax`, `<ID>.rates.<market>.<i>.upTo|price`. */
+/** Error code per path: `<ID>.name.<locale>`, `<ID>.tax`, `<ID>.rates.<country>.<i>.upTo|price`. */
 export type DpdServicesErrors = Record<string, string>;
 
 export function dpdServiceToDraft(
   service: DpdService,
   localeCodes: string[],
   uiLocale: string,
-  markets: string[]
+  markets: string[],
+  zonesOf: Record<string, string[]> = {}
 ): ManualMethodDraft {
-  return manualMethodToDraft({ ...service, id: 0, position: 0 }, localeCodes, uiLocale, markets);
+  return manualMethodToDraft(service, localeCodes, uiLocale, markets, zonesOf);
 }
 
 /**
@@ -70,7 +72,7 @@ export function withServiceActive(
 export function dpdServicesErrorMap(errors: SettingsFieldError[]): DpdServicesErrors {
   const map: DpdServicesErrors = {};
   errors.forEach(({ path, code }) => {
-    const key = path.startsWith('services.') ? path.slice('services.'.length) : path;
+    const key = draftRatePath(path.startsWith('services.') ? path.slice('services.'.length) : path);
     if (!(key in map)) map[key] = code;
   });
   return map;

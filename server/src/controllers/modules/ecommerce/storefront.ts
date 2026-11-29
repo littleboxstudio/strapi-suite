@@ -227,11 +227,11 @@ const EcommerceStorefrontController = ({ strapi }: { strapi: Core.Strapi }) => {
       }));
     },
 
-    /** GET /markets?locale= : the store markets and address countries, and where shipping exists. */
-    async listMarkets(ctx: any) {
+    /** GET /shipping/countries?locale= : the countries the store ships to, and the store currency. */
+    async listShippingCountries(ctx: any) {
       if (limited(ctx, 'catalog')) return;
       return respond(ctx, { notFound: 'NOT_FOUND' }, async () => ({
-        body: await shipping().storefrontMarkets(await resolveLocale(ctx.query?.locale)),
+        body: await shipping().storefrontCountries(await resolveLocale(ctx.query?.locale)),
       }));
     },
 

@@ -1,17 +1,11 @@
 import { MAX_MONEY_CENTS } from './orders';
-import { ISLANDS_MARKET } from './markets';
 
 /** `upTo` in kg (at most 3 decimals; null = no upper limit); `price` in cents. */
 export type WeightBracket = { upTo: number | null; price: number };
 
-/** Key = market code: ISO 3166-1 alpha-2 country (upper case) or `PT-ISL`. */
-export type MarketRates = Record<string, WeightBracket[]>;
-
 type RateError = { path: string; code: string };
 
 const COUNTRY_RE = /^[A-Z]{2}$/;
-/** A market key: an ISO-shaped country or `PT-ISL`. */
-const isMarketKey = (key: string) => COUNTRY_RE.test(key) || key === ISLANDS_MARKET;
 
 const isRecord = (v: unknown): v is Record<string, unknown> =>
   typeof v === 'object' && v !== null && !Array.isArray(v);
@@ -59,42 +53,6 @@ function normalizeBrackets(value: unknown, path: string, errors: RateError[]): W
   return out;
 }
 
-export function normalizeMarketRates(
-  input: unknown,
-  markets: ReadonlySet<string>,
-  errors: RateError[]
-): MarketRates {
-  if (input === null || input === undefined) return {};
-  if (!isRecord(input)) {
-    errors.push({ path: 'rates', code: 'invalid_number' });
-    return {};
-  }
-  const result: MarketRates = {};
-  for (const [key, value] of Object.entries(input)) {
-    const country = key.toUpperCase();
-    const path = `rates.${country}`;
-    if (!isMarketKey(country) || !markets.has(country)) {
-      errors.push({ path, code: 'invalid_country' });
-      continue;
-    }
-    result[country] = normalizeBrackets(value, path, errors);
-  }
-  return result;
-}
-
-/** Lenient reader for stored rows: keeps only valid bracket arrays (old zone-shaped rows read as `{}`). */
-export function readMarketRates(stored: unknown): MarketRates {
-  if (!isRecord(stored)) return {};
-  const result: MarketRates = {};
-  for (const [key, value] of Object.entries(stored)) {
-    if (!isMarketKey(key)) continue;
-    const errors: RateError[] = [];
-    const brackets = normalizeBrackets(value, key, errors);
-    if (errors.length === 0) result[key] = brackets;
-  }
-  return result;
-}
-
 /** Total weight in grams; a missing or negative weight (kg) counts as 0. */
 export function orderWeightGrams(items: { weight: number; quantity: number }[]): number {
   let grams = 0;
@@ -112,3 +70,216 @@ export function priceForWeight(brackets: WeightBracket[], weightGrams: number): 
   }
   return null;
 }
+
+// ---------------------------------------------------------------------------
+// Rates by country and zone (shipping zones design)
+// ---------------------------------------------------------------------------
+
+/** A zone's own rate for a method: specific brackets, or unavailable there. Absent = inherit. */
+export type ZoneRate = { mode: 'CUSTOM'; brackets: WeightBracket[] } | { mode: 'OFF' };
+
+/** `base` null = the method serves only the zones with a CUSTOM rate. */
+export type CountryRates = { base: WeightBracket[] | null; zones: Record<string, ZoneRate> };
+
+/** Key = ISO country (a shipping country of the store). */
+export type ShippingRates = Record<string, CountryRates>;
+
+const OLD_ISLANDS_KEY = 'PT-ISL';
+const ISLAND_ZONES = ['PT-MADEIRA', 'PT-AZORES'];
+
+function normalizeZoneRate(value: unknown, path: string, errors: RateError[]): ZoneRate | null {
+  if (!isRecord(value) || (value.mode !== 'CUSTOM' && value.mode !== 'OFF')) {
+    errors.push({ path, code: 'invalid' });
+    return null;
+  }
+  if (value.mode === 'OFF') return { mode: 'OFF' };
+  if (!Array.isArray(value.brackets) || value.brackets.length === 0) {
+    errors.push({ path, code: 'required' });
+    return null;
+  }
+  return { mode: 'CUSTOM', brackets: normalizeBrackets(value.brackets, path, errors) };
+}
+
+/**
+ * Validates the rates the admin sends, against the store's shipping countries and their zones.
+ * Paths: `rates.<CC>`, `rates.<CC>.base[.<i>.upTo|price]`, `rates.<CC>.zones.<ZONE>[.<i>…]`.
+ */
+export function normalizeShippingRates(
+  input: unknown,
+  countries: readonly { country: string; zones: string[] }[],
+  errors: RateError[]
+): ShippingRates {
+  if (input === null || input === undefined) return {};
+  if (!isRecord(input)) {
+    errors.push({ path: 'rates', code: 'invalid_number' });
+    return {};
+  }
+  const result: ShippingRates = {};
+  for (const [key, value] of Object.entries(input)) {
+    const country = key.toUpperCase();
+    const path = `rates.${country}`;
+    const entry = countries.find((c) => c.country === country);
+    if (!entry) {
+      errors.push({ path, code: 'invalid_country' });
+      continue;
+    }
+    if (Array.isArray(value)) {
+      // A bare bracket list is the country's base rate (the shape before zones).
+      if (entry.zones.length) errors.push({ path: `${path}.base`, code: 'zone_rates_only' });
+      result[country] = { base: normalizeBrackets(value, `${path}.base`, errors), zones: {} };
+      continue;
+    }
+    if (!isRecord(value)) {
+      errors.push({ path, code: 'invalid' });
+      continue;
+    }
+    const base =
+      value.base === null || value.base === undefined ? null : normalizeBrackets(value.base, `${path}.base`, errors);
+    const zones: Record<string, ZoneRate> = {};
+    if (value.zones !== undefined && value.zones !== null) {
+      if (!isRecord(value.zones)) errors.push({ path: `${path}.zones`, code: 'invalid' });
+      else
+        for (const [zone, raw] of Object.entries(value.zones)) {
+          const zonePath = `${path}.zones.${zone}`;
+          if (!entry.zones.includes(zone)) {
+            errors.push({ path: zonePath, code: 'invalid_zone' });
+            continue;
+          }
+          const rate = normalizeZoneRate(raw, zonePath, errors);
+          if (rate) zones[zone] = rate;
+        }
+    }
+    // A country with zones is priced per zone only; without zones, the base is its rate.
+    if (base !== null && entry.zones.length) errors.push({ path: `${path}.base`, code: 'zone_rates_only' });
+    else if (base === null && !Object.values(zones).some((z) => z.mode === 'CUSTOM')) {
+      errors.push({ path: entry.zones.length ? path : `${path}.base`, code: 'required' });
+    }
+    result[country] = { base, zones };
+  }
+  return result;
+}
+
+const readBrackets = (value: unknown): WeightBracket[] | null => {
+  const errors: RateError[] = [];
+  const brackets = normalizeBrackets(value, '', errors);
+  return errors.length === 0 ? brackets : null;
+};
+
+/**
+ * Lenient reader for stored rows. Also reads the old market shape: brackets per country become the
+ * base, and `PT-ISL` brackets become a CUSTOM rate for Madeira and the Azores.
+ */
+export function readShippingRates(stored: unknown): ShippingRates {
+  if (!isRecord(stored)) return {};
+  const result: ShippingRates = {};
+  for (const [key, value] of Object.entries(stored)) {
+    if (key === OLD_ISLANDS_KEY || !COUNTRY_RE.test(key)) continue;
+    if (Array.isArray(value)) {
+      const base = readBrackets(value);
+      if (base) result[key] = { base, zones: {} };
+      continue;
+    }
+    if (!isRecord(value)) continue;
+    const base = value.base === null ? null : readBrackets(value.base);
+    if (value.base !== null && base === null) continue;
+    const zones: Record<string, ZoneRate> = {};
+    if (isRecord(value.zones)) {
+      for (const [zone, raw] of Object.entries(value.zones)) {
+        if (!isRecord(raw)) continue;
+        if (raw.mode === 'OFF') zones[zone] = { mode: 'OFF' };
+        else if (raw.mode === 'CUSTOM') {
+          const brackets = readBrackets(raw.brackets);
+          if (brackets) zones[zone] = { mode: 'CUSTOM', brackets };
+        }
+      }
+    }
+    result[key] = { base, zones };
+  }
+  const islands = Array.isArray(stored[OLD_ISLANDS_KEY]) ? readBrackets(stored[OLD_ISLANDS_KEY]) : null;
+  if (islands) {
+    const pt = (result.PT ??= { base: null, zones: {} });
+    for (const zone of ISLAND_ZONES) pt.zones[zone] ??= { mode: 'CUSTOM', brackets: islands };
+  }
+  return result;
+}
+
+/**
+ * Whether the method's price or availability in the country depends on the zone: some configured
+ * zone has its own entry, or the country has no base. Only then is the postal code needed.
+ */
+export function dependsOnZone(rates: CountryRates | undefined, configuredZones: readonly string[]): boolean {
+  if (!rates || configuredZones.length === 0) return false;
+  return rates.base === null || configuredZones.some((z) => rates.zones[z] !== undefined);
+}
+
+export type RateChoice =
+  | { ok: true; price: number; zoneRate: 'BASE' | string }
+  | {
+      ok: false;
+      reason: 'COUNTRY' | 'NO_RATE' | 'ZONE_OFF' | 'POSTAL_CODE_REQUIRED' | 'POSTAL_CODE_INVALID' | 'NO_BRACKET';
+    };
+
+/** The destination as `selectRate` needs it (see `shippingDestination`). */
+type RateDestination = {
+  country: string;
+  active: boolean;
+  zones: string[];
+  effectiveZone: string | null;
+  resolution: { status: string };
+};
+
+/**
+ * The rate of one method for one destination and weight (shipping zones design, rules 1–7): the
+ * zone's own rate has priority, an unavailable zone excludes the method, a missing or invalid postal
+ * code never falls back to the base when the zone matters, and a rate without a fitting bracket never
+ * falls back to a cheaper one.
+ */
+export function selectRate(rates: ShippingRates, dest: RateDestination, grams: number): RateChoice {
+  if (!dest.active) return { ok: false, reason: 'COUNTRY' };
+  const country = rates[dest.country];
+  if (!country) return { ok: false, reason: 'NO_RATE' };
+  let brackets: WeightBracket[] | null = country.base;
+  let zoneRate: string = 'BASE';
+  if (dependsOnZone(country, dest.zones)) {
+    const status = dest.resolution.status;
+    if (status === 'MISSING_POSTAL_CODE') return { ok: false, reason: 'POSTAL_CODE_REQUIRED' };
+    if (status === 'INVALID_POSTAL_CODE' || status === 'UNRESOLVED') return { ok: false, reason: 'POSTAL_CODE_INVALID' };
+    const own = dest.effectiveZone ? country.zones[dest.effectiveZone] : undefined;
+    if (own?.mode === 'OFF') return { ok: false, reason: 'ZONE_OFF' };
+    if (own?.mode === 'CUSTOM') {
+      brackets = own.brackets;
+      zoneRate = dest.effectiveZone as string;
+    }
+  }
+  if (!brackets) return { ok: false, reason: 'NO_RATE' };
+  const price = priceForWeight(brackets, grams);
+  return price === null ? { ok: false, reason: 'NO_BRACKET' } : { ok: true, price, zoneRate };
+}
+
+/** Only the shipping countries and their configured zones (stale entries dropped). */
+export function pruneShippingRates(
+  rates: ShippingRates,
+  countries: readonly { country: string; zones: string[] }[]
+): ShippingRates {
+  const out: ShippingRates = {};
+  for (const [country, value] of Object.entries(rates)) {
+    const entry = countries.find((c) => c.country === country);
+    if (!entry) continue;
+    out[country] = {
+      base: value.base,
+      zones: Object.fromEntries(Object.entries(value.zones).filter(([z]) => entry.zones.includes(z))),
+    };
+  }
+  return out;
+}
+
+export const ratesUseCountry = (rates: ShippingRates, country: string): boolean => rates[country] !== undefined;
+
+export const ratesUseZone = (rates: ShippingRates, country: string, zone: string): boolean =>
+  rates[country]?.zones[zone] !== undefined;
+
+/** A base rate or a CUSTOM zone rate for the country: the method may serve it. */
+export const hasAnyRate = (rates: ShippingRates, country: string): boolean => {
+  const c = rates[country];
+  return !!c && (c.base !== null || Object.values(c.zones).some((z) => z.mode === 'CUSTOM'));
+};

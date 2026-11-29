@@ -7,11 +7,7 @@ import {
   currencyOptions,
   extractErrorCode,
   isValidHexColor,
-  marketInUseNames,
   isValidHttpUrl,
-  ISLANDS_MARKET,
-  marketOptions,
-  normalizeMarkets,
   storeFormFromSettings,
   timezoneOptions,
   validateStoreForm,
@@ -25,7 +21,7 @@ const SETTINGS: StoreSettings = {
   brandColor: '#4945ff',
   storefrontUrl: 'https://shop.example.com',
   timezone: 'Europe/Lisbon',
-  markets: ['PT'],
+  shippingCountries: [{ country: 'PT', active: true, zones: [] }],
   supportEmail: null,
 };
 
@@ -63,35 +59,6 @@ describe('isValidHexColor', () => {
   });
 });
 
-describe('normalizeMarkets', () => {
-  it('trims, upper-cases and removes duplicates keeping the first order', () => {
-    expect(normalizeMarkets([' pt', 'ES', 'pt', 'fr '])).toEqual(['PT', 'ES', 'FR']);
-  });
-
-  it('drops values that are not ISO 3166-1 alpha-2 countries or PT-ISL', () => {
-    expect(normalizeMarkets(['PT', 'EU', 'ZZ', 'PRT', '', 'xx', 'XX-ISL'])).toEqual(['PT']);
-  });
-
-  it('keeps Portugal - Ilhas (PT-ISL)', () => {
-    expect(ISLANDS_MARKET).toBe('PT-ISL');
-    expect(normalizeMarkets(['pt-isl', 'PT', 'PT-ISL'])).toEqual(['PT-ISL', 'PT']);
-  });
-
-  it('returns an empty list for an empty input', () => {
-    expect(normalizeMarkets([])).toEqual([]);
-  });
-});
-
-describe('marketOptions', () => {
-  it('every country plus Portugal - Ilhas with the given name, sorted by name', () => {
-    const options = marketOptions('en', 'Portugal - Islands');
-    expect(options).toHaveLength(COUNTRY_CODES.length + 1);
-    expect(options.find((o) => o.code === 'PT-ISL')).toEqual({ code: 'PT-ISL', name: 'Portugal - Islands' });
-    const names = options.map((o) => o.name);
-    expect(names).toEqual([...names].sort((a, b) => a.localeCompare(b, 'en')));
-  });
-});
-
 describe('country and timezone options', () => {
   it('lists every ISO country once, sorted by the localized name', () => {
     const options = countryOptions('en');
@@ -125,14 +92,14 @@ describe('store form', () => {
       ...storeFormFromSettings(SETTINGS),
       storeName: '  Littlebox ',
       supportEmail: ' help@example.com ',
-      markets: ['pt', 'PT', 'es', 'PT-ISL'],
     };
     const input = buildStoreSettingsInput(form);
     expect(input.storeName).toBe('Littlebox');
     expect('logo' in input).toBe(false);
     expect('logoUrl' in input).toBe(false);
     expect(input.supportEmail).toBe('help@example.com');
-    expect(input.markets).toEqual(['PT', 'ES', 'PT-ISL']);
+    expect('markets' in input).toBe(false);
+    expect('shippingCountries' in input).toBe(false);
   });
 
   it('carries the customer accounts mode and validates it', () => {
@@ -183,7 +150,6 @@ describe('store form', () => {
       storefrontUrl: 'ftp://shop',
       supportEmail: 'nope',
       timezone: '',
-      markets: [],
       customerAccountsMode: 'GUEST_ONLY',
       currency: 'EUR',
     };
@@ -193,20 +159,7 @@ describe('store form', () => {
       { path: 'storefrontUrl', code: 'invalid_url' },
       { path: 'supportEmail', code: 'invalid_email' },
       { path: 'timezone', code: 'invalid_timezone' },
-      { path: 'markets', code: 'required' },
     ]);
-  });
-});
-
-describe('marketInUseNames', () => {
-  it('returns the method and provider names of the MARKET_IN_USE errors', () => {
-    expect(
-      marketInUseNames([
-        { path: 'markets', code: 'MARKET_IN_USE', detail: 'Correio' },
-        { path: 'x', code: 'required' },
-      ])
-    ).toEqual(['Correio']);
-    expect(marketInUseNames([])).toEqual([]);
   });
 });
 
@@ -236,7 +189,7 @@ describe('currency', () => {
   it('currencyLocks reads what blocks a change: kind and count, in server order', () => {
     expect(
       currencyLocks([
-        { path: 'markets', code: 'MARKET_IN_USE', detail: 'Mail' },
+        { path: 'shippingCountries.PT', code: 'COUNTRY_IN_USE', detail: 'Mail' },
         { path: 'currency', code: 'CURRENCY_LOCKED_ORDERS', detail: '3' },
         { path: 'currency', code: 'CURRENCY_LOCKED_STORE_CREDITS', detail: '1' },
       ])

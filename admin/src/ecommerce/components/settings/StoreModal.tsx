@@ -42,9 +42,7 @@ const StoreModal = ({ store, isNew, marketName, initialErrors, onClose, onSave }
   const errorText = (field: StoreField) => {
     const code = errors[field];
     if (!code) return undefined;
-    return code === 'STORE_MARKET_MISMATCH'
-      ? t('ecommerce.settings.errors.STORE_MARKET_MISMATCH', { market: marketName })
-      : t(`ecommerce.settings.errors.${code}`);
+    return t(`ecommerce.settings.errors.${code}`);
   };
 
   const save = () => {

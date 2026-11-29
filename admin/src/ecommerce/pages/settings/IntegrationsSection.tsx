@@ -102,7 +102,7 @@ const IntegrationsSection = ({ category, readOnly, markets }: Props) => {
       // DPD Portugal: no active service (fixed in its services table, not in Configure).
       // Store pickup: no market with a rate table and a store (fixed in its own Configure).
       const isModuleIssue = (e: { path: string; code: string }) =>
-        e.path === 'services' || e.code === 'NO_MARKET_WITH_STORES';
+        e.path === 'services' || e.code === 'NO_COUNTRY_WITH_STORES';
       const noService = fieldErrors?.find(isModuleIssue);
       const configErrors = fieldErrors?.filter((e) => !isModuleIssue(e)) ?? [];
       if (noService && configErrors.length === 0) {

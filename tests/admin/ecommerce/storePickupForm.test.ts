@@ -7,6 +7,7 @@ import {
   storePickupSummary,
   storePickupToDraft,
   storesOfRemovedMarkets,
+  storesOfZone,
   validateStoreDraft,
   withoutMarketStores,
   withoutStoreErrors,
@@ -36,23 +37,26 @@ const CONFIG: StorePickupConfig = {
   name: { en: 'Store pickup', pt: 'Levantamento em loja' },
   tax: 23,
   rates: {
-    PT: [{ upTo: null, price: 0 }],
-    'PT-ISL': [
-      { upTo: 2, price: 150 },
-      { upTo: null, price: 300 },
-    ],
+    PT: { base: [{ upTo: null, price: 0 }], zones: {} },
+    ES: {
+      base: [
+        { upTo: 2, price: 150 },
+        { upTo: null, price: 300 },
+      ],
+      zones: {},
+    },
   },
-  stores: { PT: [PORTO], 'PT-ISL': [FUNCHAL] },
+  stores: { PT: [PORTO], ES: [FUNCHAL] },
 };
 
-const STORE_MARKETS = ['PT', 'PT-ISL', 'ES'];
+const STORE_MARKETS = ['PT', 'ES', 'FR'];
 
 describe('store pickup form', () => {
   it('round-trips the stored config (store ids kept, country left to the server)', () => {
     const draft = storePickupToDraft(CONFIG, ['pt', 'en'], 'pt', STORE_MARKETS);
     expect(draft).toMatchObject({
       names: { pt: 'Levantamento em loja', en: 'Store pickup' },
-      markets: ['PT', 'PT-ISL'],
+      markets: ['PT', 'ES'],
       taxChoice: '23',
     });
     expect(draft.stores.PT).toEqual([
@@ -80,7 +84,7 @@ describe('store pickup form', () => {
               city: 'Porto',
             },
           ],
-          'PT-ISL': [
+          'ES': [
             {
               id: 'st_0123456789',
               name: 'Loja Funchal',
@@ -99,7 +103,7 @@ describe('store pickup form', () => {
     const draft = storePickupToDraft(CONFIG, ['pt'], 'pt', STORE_MARKETS);
     const keys = [
       ...draft.stores.PT,
-      ...draft.stores['PT-ISL'],
+      ...draft.stores.ES,
       emptyStoreDraft(),
       emptyStoreDraft(),
     ].map((s) => s.key);
@@ -130,12 +134,12 @@ describe('store pickup form', () => {
 
   it('sends only the stores of markets with a rate table; drops stale markets', () => {
     const draft = storePickupToDraft(
-      { ...CONFIG, stores: { ...CONFIG.stores, FR: [{ ...PORTO, id: 'st_frfrfrfrfr' }] } },
+      { ...CONFIG, stores: { ...CONFIG.stores, DE: [{ ...PORTO, id: 'st_dededede00' }] } },
       ['pt'],
       'pt',
       STORE_MARKETS
     );
-    expect(Object.keys(draft.stores)).toEqual(['PT', 'PT-ISL']);
+    expect(Object.keys(draft.stores)).toEqual(['PT', 'ES']);
     draft.markets = ['PT'];
     expect(Object.keys(draftToStorePickup(draft, 'pt').config?.stores ?? {})).toEqual(['PT']);
   });
@@ -157,13 +161,13 @@ describe('store pickup form', () => {
     const draft = storePickupToDraft(CONFIG, ['pt'], 'pt', STORE_MARKETS);
     draft.names.pt = '';
     draft.brackets.PT = [{ upTo: '', price: 'x' }];
-    draft.stores['PT-ISL'] = [{ ...draft.stores['PT-ISL'][0], city: ' ', name: 'a'.repeat(121) }];
+    draft.stores.ES = [{ ...draft.stores.ES[0], city: ' ', name: 'a'.repeat(121) }];
     expect(draftToStorePickup(draft, 'pt')).toEqual({
       errors: {
         'name.pt': 'required',
         'rates.PT.0.price': 'invalid_number',
-        'stores.PT-ISL.0.name': 'too_long',
-        'stores.PT-ISL.0.city': 'required',
+        'stores.ES.0.name': 'too_long',
+        'stores.ES.0.city': 'required',
       },
     });
   });
@@ -189,21 +193,17 @@ describe('store pickup form', () => {
 
   it('lists the markets with a rate table and no store', () => {
     const draft = storePickupToDraft(CONFIG, ['pt'], 'pt', STORE_MARKETS);
-    draft.markets = ['PT', 'PT-ISL', 'ES'];
-    draft.stores['PT-ISL'] = [];
-    expect(marketsWithoutStores(draft)).toEqual(['PT-ISL', 'ES']);
+    draft.markets = ['PT', 'ES', 'FR'];
+    draft.stores.ES = [];
+    expect(marketsWithoutStores(draft)).toEqual(['ES', 'FR']);
   });
 
   it('summarises the store markets with a rate table, in store order', () => {
     expect(
-      storePickupSummary({ ...CONFIG, rates: { ...CONFIG.rates, ES: [], FR: [] } }, [
-        'ES',
-        'PT-ISL',
-        'PT',
-      ])
+      storePickupSummary({ ...CONFIG, rates: { ...CONFIG.rates, FR: { base: [], zones: {} } } }, ['FR', 'ES', 'PT', 'DE'])
     ).toEqual([
-      { market: 'ES', stores: 0 },
-      { market: 'PT-ISL', stores: 1 },
+      { market: 'FR', stores: 0 },
+      { market: 'ES', stores: 1 },
       { market: 'PT', stores: 1 },
     ]);
   });
@@ -211,11 +211,11 @@ describe('store pickup form', () => {
   it('maps server errors to the form paths, first error wins', () => {
     expect(
       storePickupErrorMap([
-        { path: 'stores.PT.0.postalCode', code: 'STORE_MARKET_MISMATCH' },
+        { path: 'stores.PT.0.postalCode', code: 'too_long' },
         { path: 'stores.PT.0.postalCode', code: 'too_long' },
         { path: 'tax', code: 'out_of_range' },
       ] as any)
-    ).toEqual({ 'stores.PT.0.postalCode': 'STORE_MARKET_MISMATCH', tax: 'out_of_range' });
+    ).toEqual({ 'stores.PT.0.postalCode': 'too_long', tax: 'out_of_range' });
   });
 
   it("drops the errors of a market's stores (indexes shift when one is removed)", () => {
@@ -224,12 +224,12 @@ describe('store pickup form', () => {
         {
           'stores.PT.0.name': 'required',
           'stores.PT': 'too_many',
-          'stores.PT-ISL.0.city': 'required',
+          'stores.ES.0.city': 'required',
           tax: 'required',
         },
         'PT'
       )
-    ).toEqual({ 'stores.PT-ISL.0.city': 'required', tax: 'required' });
+    ).toEqual({ 'stores.ES.0.city': 'required', tax: 'required' });
   });
 });
 
@@ -240,10 +240,9 @@ describe('store pickup translations', () => {
   it.each([
     `${P}.providers.store-pickup.name`,
     `${P}.providers.store-pickup.description`,
-    `${P}.errors.NO_MARKET_WITH_STORES`,
-    `${P}.errors.STORE_MARKET_MISMATCH`,
+    `${P}.errors.NO_COUNTRY_WITH_STORES`,
     `${P}.errors.too_many`,
-    `${P}.errors.invalid_market`,
+    `${P}.errors.invalid_country`,
     `${P}.storePickup.noStores`,
     `${P}.storePickup.configure`,
     `${P}.storePickup.deactivated`,
@@ -264,14 +263,14 @@ describe('removing markets with stores', () => {
   const draft = () => storePickupToDraft(CONFIG, ['pt', 'en'], 'pt', STORE_MARKETS);
 
   it('storesOfRemovedMarkets lists the stores of each deselected market', () => {
-    expect(storesOfRemovedMarkets(draft(), ['PT', 'PT-ISL', 'ES'])).toEqual([]);
-    expect(storesOfRemovedMarkets(draft(), ['PT', 'PT-ISL'])).toEqual([]);
+    expect(storesOfRemovedMarkets(draft(), ['PT', 'ES', 'FR'])).toEqual([]);
+    expect(storesOfRemovedMarkets(draft(), ['PT', 'ES'])).toEqual([]);
     expect(storesOfRemovedMarkets(draft(), ['PT']).map((r) => [r.market, r.store.name])).toEqual([
-      ['PT-ISL', 'Loja Funchal'],
+      ['ES', 'Loja Funchal'],
     ]);
     expect(storesOfRemovedMarkets(draft(), []).map((r) => [r.market, r.store.name])).toEqual([
       ['PT', 'Loja Porto'],
-      ['PT-ISL', 'Loja Funchal'],
+      ['ES', 'Loja Funchal'],
     ]);
     // A market without stores loses nothing.
     const noStores = { ...draft(), stores: { PT: draft().stores.PT } };
@@ -279,9 +278,82 @@ describe('removing markets with stores', () => {
   });
 
   it('withoutMarketStores drops the stores of the given markets only', () => {
-    const next = withoutMarketStores(draft(), ['PT-ISL']);
+    const next = withoutMarketStores(draft(), ['ES']);
     expect(Object.keys(next.stores)).toEqual(['PT']);
     expect(next.stores.PT).toEqual(draft().stores.PT);
-    expect(next.markets).toEqual(['PT', 'PT-ISL']);
+    expect(next.markets).toEqual(['PT', 'ES']);
+  });
+});
+
+describe('countries with zones: a rate and stores per zone', () => {
+  const ZONES = { PT: ['PT-CONTINENTAL', 'PT-MADEIRA'] };
+  const LISBOA = { ...PORTO, id: 'st_lisboa0000', name: 'Loja Lisboa', postalCode: '1500-001', city: 'Lisboa', zone: 'PT-CONTINENTAL' };
+  const legacy: StorePickupConfig = {
+    name: { pt: 'Levantamento' },
+    tax: 23,
+    rates: { PT: { base: [{ upTo: 99, price: 0 }], zones: {} } },
+    stores: { PT: [LISBOA] },
+  };
+  const draft = () => storePickupToDraft(legacy, ['pt'], 'pt', ['PT'], ZONES);
+
+  it('a base saved before the zones becomes the rate of the zones with stores; the others are unavailable', () => {
+    const d = draft();
+    expect(d.noBase.PT).toBe(true);
+    expect(d.brackets.PT).toEqual([]);
+    expect(d.zones.PT).toEqual({
+      'PT-CONTINENTAL': { mode: 'CUSTOM', rows: [{ upTo: '99', price: '0,00' }] },
+      'PT-MADEIRA': { mode: 'OFF', rows: [] },
+    });
+    expect(d.stores.PT[0].zone).toBe('PT-CONTINENTAL');
+  });
+
+  it('saves no base, each zone with stores priced, the others unavailable, and each store with its zone', () => {
+    expect(draftToStorePickup(draft(), 'pt', ZONES)).toEqual({
+      errors: {},
+      config: {
+        name: { pt: 'Levantamento' },
+        tax: 23,
+        rates: {
+          PT: {
+            base: null,
+            zones: { 'PT-CONTINENTAL': { mode: 'CUSTOM', brackets: [{ upTo: 99, price: 0 }] }, 'PT-MADEIRA': { mode: 'OFF' } },
+          },
+        },
+        stores: {
+          PT: [
+            {
+              id: 'st_lisboa0000',
+              name: 'Loja Lisboa',
+              address: 'Rua X 1',
+              address2: null,
+              postalCode: '1500-001',
+              city: 'Lisboa',
+              zone: 'PT-CONTINENTAL',
+            },
+          ],
+        },
+      },
+    });
+  });
+
+  it('a zone that gets a store needs a rate', () => {
+    const d = draft();
+    d.stores.PT = [...d.stores.PT, { ...emptyStoreDraft(), name: 'Loja Funchal', address: 'Rua Y', postalCode: '9000-001', city: 'Funchal', zone: 'PT-MADEIRA' }];
+    expect(draftToStorePickup(d, 'pt', ZONES).errors).toEqual({ 'rates.PT.zones.PT-MADEIRA': 'required' });
+  });
+
+  it('a country with zones and no store at all is not sent; a store outside the zones is an error', () => {
+    const empty = { ...draft(), stores: { PT: [] } };
+    expect(draftToStorePickup(empty, 'pt', ZONES).config?.rates).toEqual({});
+    const outside = draft();
+    outside.stores.PT = [{ ...outside.stores.PT[0], zone: null }];
+    expect(draftToStorePickup(outside, 'pt', ZONES).errors).toEqual({ 'stores.PT.0.postalCode': 'outside_zones' });
+  });
+
+  it('storesOfZone keeps each store with its index in the country list', () => {
+    const d = draft();
+    d.stores.PT = [...d.stores.PT, { ...emptyStoreDraft(), name: 'Funchal', zone: 'PT-MADEIRA' }];
+    expect(storesOfZone(d, 'PT', 'PT-MADEIRA').map((s) => [s.index, s.store.name])).toEqual([[1, 'Funchal']]);
+    expect(storesOfZone(d, 'PT', null)).toEqual([]);
   });
 });

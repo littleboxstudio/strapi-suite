@@ -1,12 +1,29 @@
 import { randomBytes } from 'node:crypto';
-import { isMarketCode, marketCountry, marketOf } from './markets';
-import { MarketRates, normalizeMarketRates, readMarketRates } from './shippingRates';
+import {
+  hasAnyRate,
+  normalizeShippingRates,
+  readShippingRates,
+  type CountryRates,
+  type ShippingRates,
+  type ZoneRate,
+} from './shippingRates';
+import { resolveAddress } from './geo/resolve';
+import {
+  isCountry,
+  shippingDestination,
+  type ShippingCountry,
+  type ShippingDestination,
+} from './shippingCountries';
 
 /**
  * Store pickup (store pickup spec 2): the customer collects the order at one of the shop's stores.
  * The whole configuration lives in the `store-pickup` integration config under `storePickup`: the
- * customer-facing name, VAT rate, rate tables per store market (as manual methods) and the stores
- * of each market. A market is served only with a rate table and at least one store.
+ * customer-facing name, VAT rate, rates per shipping country and zone (as manual methods) and the
+ * stores of each country. A store is offered to an address in the same effective zone (a Madeira
+ * store to Madeira when Madeira is a configured zone; to the whole country otherwise).
+ *
+ * A country with zones (Settings → Shipping → Shipping zones) has no base rate here: each zone has
+ * its own rate and its own stores, and a zone without a store is unavailable.
  */
 export const STORE_PICKUP_ID = 'store-pickup';
 export const STORE_PICKUP_SERVICE_ID = 'STORE';
@@ -25,8 +42,8 @@ export type PickupStore = {
 export type StorePickupConfig = {
   name: Record<string, string>;
   tax: number;
-  rates: MarketRates;
-  /** Key = store market; each store belongs to one market only. */
+  rates: ShippingRates;
+  /** Key = shipping country; each store belongs to one country only. */
   stores: Record<string, PickupStore[]>;
 };
 
@@ -39,7 +56,7 @@ export const STORE_PICKUP_DEFAULTS: StorePickupConfig = {
   stores: {},
 };
 
-export const MAX_STORES_PER_MARKET = 100;
+export const MAX_STORES_PER_COUNTRY = 100;
 
 const STORE_FIELDS = [
   { key: 'name', max: 120, required: true },
@@ -105,13 +122,12 @@ function readStoreFields(raw: Record<string, unknown>, at: string, errors: Field
 
 /**
  * Validates the configuration sent by the admin. Rate errors use the manual-method codes under
- * `rates.<market>`; store errors are under `stores.<market>.<index>.<field>`. A store without a
- * (well-formed, unused) id gets a new one; its country is the market's. Its postal code must fall
- * in its market (`STORE_MARKET_MISMATCH`).
+ * `rates.<country>…`; store errors are under `stores.<country>.<index>.<field>`. A store without a
+ * (well-formed, unused) id gets a new one; its country is the key's.
  */
 export function normalizeStorePickup(
   input: unknown,
-  storeMarkets: readonly string[],
+  countries: readonly ShippingCountry[],
   errors: FieldError[],
   newId: () => string = newStoreId
 ): StorePickupConfig {
@@ -128,7 +144,7 @@ export function normalizeStorePickup(
 
   result.name = readNames(input.name);
   result.tax = typeof tax === 'number' ? tax : STORE_PICKUP_DEFAULTS.tax;
-  result.rates = normalizeMarketRates(input.rates, new Set(storeMarkets), errors);
+  result.rates = normalizeShippingRates(input.rates, countries, errors);
 
   if (input.stores === null || input.stores === undefined) return result;
   if (!isRecord(input.stores)) {
@@ -142,21 +158,20 @@ export function normalizeStorePickup(
     return id;
   };
   for (const [key, list] of Object.entries(input.stores)) {
-    const market = key.toUpperCase();
-    const at = `stores.${market}`;
-    if (!storeMarkets.includes(market)) {
-      errors.push({ path: at, code: 'invalid_market' });
+    const country = key.toUpperCase();
+    const at = `stores.${country}`;
+    if (!countries.some((c) => c.country === country)) {
+      errors.push({ path: at, code: 'invalid_country' });
       continue;
     }
     if (!Array.isArray(list)) {
       errors.push({ path: at, code: 'invalid_number' });
       continue;
     }
-    if (list.length > MAX_STORES_PER_MARKET) {
+    if (list.length > MAX_STORES_PER_COUNTRY) {
       errors.push({ path: at, code: 'too_many' });
       continue;
     }
-    const country = marketCountry(market);
     const stores: PickupStore[] = [];
     list.forEach((raw, i) => {
       const storeAt = `${at}.${i}`;
@@ -165,8 +180,14 @@ export function normalizeStorePickup(
         return;
       }
       const v = readStoreFields(raw, storeAt, errors);
-      if (v.postalCode !== '' && marketOf(country, v.postalCode, storeMarkets) !== market) {
-        errors.push({ path: `${storeAt}.postalCode`, code: 'STORE_MARKET_MISMATCH' });
+      const zones = countries.find((c) => c.country === country)?.zones ?? [];
+      if (zones.length && v.postalCode) {
+        const zone = shippingDestination(countries, country, v.postalCode).effectiveZone;
+        if (typeof raw.zone === 'string' && raw.zone !== zone) {
+          errors.push({ path: `${storeAt}.postalCode`, code: 'postal_code_not_in_zone' });
+        } else if (zone === null) {
+          errors.push({ path: `${storeAt}.postalCode`, code: 'outside_zones' });
+        }
       }
       const id = typeof raw.id === 'string' && STORE_ID_RE.test(raw.id) && !usedIds.has(raw.id) ? raw.id : freshId();
       usedIds.add(id);
@@ -180,23 +201,95 @@ export function normalizeStorePickup(
         country,
       });
     });
-    if (stores.length) result.stores[market] = stores;
+    if (stores.length) result.stores[country] = stores;
   }
+  checkZoneRates(result, countries, errors);
   return result;
 }
 
-/** Lenient reader for the stored config: invalid parts fall back to the defaults, invalid stores are dropped. */
+/** Each configured zone of a country, with the number of its stores. */
+const storesPerZone = (c: StorePickupConfig, sc: ShippingCountry, countries: readonly ShippingCountry[]) =>
+  sc.zones.map((zone) => ({
+    zone,
+    stores: storesFor(c, sc.country).filter(
+      (s) => shippingDestination(countries, s.country, s.postalCode).effectiveZone === zone
+    ).length,
+  }));
+
+/**
+ * Countries with zones (no base rate: see `normalizeShippingRates`): a zone with stores needs its
+ * own rate (`required`), a zone without stores cannot have one (`no_store`).
+ */
+function checkZoneRates(c: StorePickupConfig, countries: readonly ShippingCountry[], errors: FieldError[]) {
+  for (const sc of countries) {
+    const rates = c.rates[sc.country];
+    if (!sc.zones.length || !rates) continue;
+    for (const { zone, stores } of storesPerZone(c, sc, countries)) {
+      const custom = rates.zones[zone]?.mode === 'CUSTOM';
+      if (stores && !custom) errors.push({ path: `rates.${sc.country}.zones.${zone}`, code: 'required' });
+      if (!stores && custom) errors.push({ path: `rates.${sc.country}.zones.${zone}`, code: 'no_store' });
+    }
+  }
+}
+
+/**
+ * The rates store pickup prices with. A country with zones has no base rate: each zone with stores
+ * uses its own rate (or, saved before the zones, the old base), and every other zone is unavailable.
+ */
+export function storePickupRates(c: StorePickupConfig, countries: readonly ShippingCountry[]): ShippingRates {
+  const out: ShippingRates = {};
+  for (const [country, rates] of Object.entries(c.rates)) {
+    const sc = countries.find((x) => x.country === country);
+    if (!sc?.zones.length) {
+      out[country] = rates;
+      continue;
+    }
+    const zones: Record<string, ZoneRate> = {};
+    for (const { zone, stores } of storesPerZone(c, sc, countries)) {
+      const own = rates.zones[zone];
+      if (stores && own?.mode === 'CUSTOM') zones[zone] = own;
+      else if (stores && !own && rates.base) zones[zone] = { mode: 'CUSTOM', brackets: rates.base };
+      else zones[zone] = { mode: 'OFF' };
+    }
+    out[country] = { base: null, zones } satisfies CountryRates;
+  }
+  return out;
+}
+
+/** The catalog zone a store's postal code is in (null when its country has no catalog zones). */
+export function storeRegion(store: Pick<PickupStore, 'country' | 'postalCode'>): string | null {
+  return resolveAddress({ countryCode: store.country, postalCode: store.postalCode }).regionId;
+}
+
+/** The config for the admin: each store with its catalog zone (`zone`), to group stores by zone. */
+export function withStoreRegions(c: StorePickupConfig): StorePickupConfig & {
+  stores: Record<string, (PickupStore & { zone: string | null })[]>;
+} {
+  return {
+    ...c,
+    stores: Object.fromEntries(
+      Object.entries(c.stores).map(([country, list]) => [country, list.map((s) => ({ ...s, zone: storeRegion(s) }))])
+    ),
+  };
+}
+
+/**
+ * Lenient reader for the stored config: invalid parts fall back to the defaults, invalid stores are
+ * dropped. Old `PT-ISL` stores are read as Portugal's (their postal code places them in a zone).
+ */
 export function readStorePickup(stored: unknown): StorePickupConfig {
   const result = defaults();
   if (!isRecord(stored)) return result;
   result.name = readNames(stored.name);
   if (typeof stored.tax === 'number' && Number.isFinite(stored.tax)) result.tax = stored.tax;
-  result.rates = readMarketRates(stored.rates);
+  result.rates = readShippingRates(stored.rates);
   if (!isRecord(stored.stores)) return result;
-  for (const [market, list] of Object.entries(stored.stores)) {
-    if (!isMarketCode(market) || !Array.isArray(list)) continue;
-    const stores: PickupStore[] = [];
-    for (const raw of list.slice(0, MAX_STORES_PER_MARKET)) {
+  for (const [key, list] of Object.entries(stored.stores)) {
+    const country = key === 'PT-ISL' ? 'PT' : key;
+    if (!isCountry(country) || !Array.isArray(list)) continue;
+    const stores: PickupStore[] = result.stores[country] ?? [];
+    for (const raw of list.slice(0, MAX_STORES_PER_COUNTRY)) {
+      if (stores.length >= MAX_STORES_PER_COUNTRY) break;
       if (!isRecord(raw) || typeof raw.id !== 'string' || !STORE_ID_RE.test(raw.id)) continue;
       const errors: FieldError[] = [];
       const v = readStoreFields(raw, '', errors);
@@ -208,38 +301,44 @@ export function readStorePickup(stored: unknown): StorePickupConfig {
         address2: v.address2 || null,
         postalCode: v.postalCode,
         city: v.city,
-        country: marketCountry(market),
+        country,
       });
     }
-    if (stores.length) result.stores[market] = stores;
+    if (stores.length) result.stores[country] = stores;
   }
   return result;
 }
 
-/** The stores saved under `market` (raw: see `servedStores`). */
-export function storesFor(c: StorePickupConfig, market: string): PickupStore[] {
-  return c.stores[market] ?? [];
+/** The stores saved for `country` (raw: see `servedStores`). */
+export function storesFor(c: StorePickupConfig, country: string): PickupStore[] {
+  return c.stores[country] ?? [];
 }
 
-/**
- * The stores of `market` that are still in it: a PT store with a 9xxx postcode saved before
- * `PT-ISL` became a store market is no longer offered in `PT` (until it is moved by the next save).
- */
-export function servedStores(c: StorePickupConfig, market: string, storeMarkets: readonly string[]): PickupStore[] {
-  return storesFor(c, market).filter((s) => marketOf(s.country, s.postalCode, storeMarkets) === market);
+/** The stores offered to `dest`: its country's, in the same effective zone. */
+export function servedStores(
+  c: StorePickupConfig,
+  dest: Pick<ShippingDestination, 'country' | 'effectiveZone'>,
+  countries: readonly ShippingCountry[]
+): PickupStore[] {
+  return storesFor(c, dest.country).filter(
+    (s) => shippingDestination(countries, s.country, s.postalCode).effectiveZone === dest.effectiveZone
+  );
 }
 
-/** Store markets with a rate table and at least one served store, in the order of the store markets. */
-export function storePickupServedMarkets(c: StorePickupConfig, storeMarkets: readonly string[]): string[] {
-  return storeMarkets.filter((m) => Array.isArray(c.rates[m]) && servedStores(c, m, storeMarkets).length > 0);
+/** Active shipping countries with a rate (base or specific zone) and at least one store, in their order. */
+export function storePickupServedCountries(c: StorePickupConfig, countries: readonly ShippingCountry[]): string[] {
+  return countries
+    .filter((sc) => {
+      if (!sc.active || !storesFor(c, sc.country).length) return false;
+      const rates = storePickupRates(c, countries);
+      return sc.zones.length
+        ? Object.values(rates[sc.country]?.zones ?? {}).some((z) => z.mode === 'CUSTOM')
+        : hasAnyRate(rates, sc.country);
+    })
+    .map((sc) => sc.country);
 }
 
-/** What activating the integration still needs (spec 2): a store market with a rate table and a store. */
-export function storePickupActivationIssues(c: StorePickupConfig, storeMarkets: readonly string[]): FieldError[] {
-  return storePickupServedMarkets(c, storeMarkets).length ? [] : [{ path: 'rates', code: 'NO_MARKET_WITH_STORES' }];
-}
-
-/** Every market the config has a rate table or stores for (for the market removal check). */
-export function storePickupMarkets(c: StorePickupConfig): Set<string> {
-  return new Set([...Object.keys(c.rates), ...Object.keys(c.stores)]);
+/** What activating the integration still needs (spec 2): a country with a rate and a store. */
+export function storePickupActivationIssues(c: StorePickupConfig, countries: readonly ShippingCountry[]): FieldError[] {
+  return storePickupServedCountries(c, countries).length ? [] : [{ path: 'rates', code: 'NO_COUNTRY_WITH_STORES' }];
 }

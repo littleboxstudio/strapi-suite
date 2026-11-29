@@ -26,6 +26,7 @@ import {
 import { buildTemplateData } from '../../../server/src/services/modules/ecommerce/notificationData';
 import { renderTemplate } from '../../../server/src/services/modules/ecommerce/email/templateEngine';
 import { DEFAULT_TEMPLATES } from '../../../server/src/services/modules/ecommerce/email/defaults';
+import { toShippingCountries } from './helpers/shippingCountries';
 
 beforeEach(() => {
   __resetEventHandlersForTests();
@@ -543,7 +544,7 @@ function fulfilmentSetup() {
   settings.getRuntime = async (id: string) =>
     id === 'fakebill' ? { config: {}, secrets: {}, active: true } : baseRuntime(id);
   settings.getStoreSettings = async () => ({
-    markets: ['PT'],
+    shippingCountries: toShippingCountries(['PT']),
     storefrontUrl: 'https://shop.example/',
     timezone: 'Europe/Lisbon',
   });

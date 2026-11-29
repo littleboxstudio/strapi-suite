@@ -31,7 +31,7 @@ const CONFIG = {
 
 const configured = async (opts: { config?: Record<string, unknown>; secrets?: Record<string, string> } = {}) => {
   const ctx = makeStrapi();
-  await ctx.service.updateStoreSettings({ markets: ['PT', 'PT-ISL', 'ES'] });
+  await ctx.service.updateStoreSettings({ shippingCountries: [{ country: 'PT', active: true, zones: [] }, { country: 'ES', active: true, zones: [] }] } as any);
   await ctx.service.updateIntegration(ID, {
     config: opts.config ?? CONFIG,
     secrets: opts.secrets ?? SECRETS,
@@ -87,11 +87,11 @@ describe('DPD Portugal services settings', () => {
     const { service } = await configured();
     const res = await service.saveDpdServices({ EXPRESS: { active: true, rates: { PT: RATE } } }, '1');
     expect(res.active).toBe(false);
-    expect(res.services.EXPRESS).toMatchObject({ active: true, rates: { PT: RATE } });
+    expect(res.services.EXPRESS).toMatchObject({ active: true, rates: { PT: { base: RATE, zones: {} } } });
     await service.updateIntegration(ID, { config: { clientId: 'other' } });
-    expect((await service.getDpdServices()).EXPRESS.rates).toEqual({ PT: RATE });
+    expect((await service.getDpdServices()).EXPRESS.rates).toEqual({ PT: { base: RATE, zones: {} } });
     const rt = await service.getRuntime(ID);
-    expect((rt!.config.services as any).EXPRESS.rates).toEqual({ PT: RATE });
+    expect((rt!.config.services as any).EXPRESS.rates).toEqual({ PT: { base: RATE, zones: {} } });
   });
 
   it('saving services with both inactive turns an active integration inactive', async () => {
@@ -164,14 +164,21 @@ describe('DPD Portugal services settings', () => {
     expect(err.errors).toEqual([{ path: 'services.EXPRESS.rates.FR', code: 'invalid_country' }]);
   });
 
-  it('removing a store market used by a DPD rate table fails with MARKET_IN_USE', async () => {
+  it('removing a zone used by a DPD rate table fails with ZONE_IN_USE', async () => {
     const { service } = await configured();
-    await service.saveDpdServices({ PICKUP: { active: false, rates: { 'PT-ISL': RATE } } });
-    const err: any = await service.updateStoreSettings({ markets: ['PT', 'ES'] }).catch((e) => e);
-    expect(err.errors).toEqual([{ path: 'markets', code: 'MARKET_IN_USE', detail: 'DPD Portugal' }]);
-    expect((await service.getStoreSettings()).markets).toEqual(['PT', 'PT-ISL', 'ES']);
-    await expect(service.updateStoreSettings({ markets: ['PT', 'PT-ISL'] })).resolves.toMatchObject({
-      markets: ['PT', 'PT-ISL'],
+    await service.updateStoreSettings({ shippingCountries: [{ country: 'PT', zones: ['PT-MADEIRA', 'PT-AZORES'] }, { country: 'ES' }] } as any);
+    await service.saveDpdServices({
+      PICKUP: { active: false, rates: { PT: { base: null, zones: { 'PT-MADEIRA': { mode: 'CUSTOM', brackets: RATE } } } } },
+    });
+    const err: any = await service
+      .updateStoreSettings({ shippingCountries: [{ country: 'PT', zones: ['PT-AZORES'] }, { country: 'ES' }] } as any)
+      .catch((e) => e);
+    expect(err.errors).toEqual([{ path: 'shippingCountries.PT.PT-MADEIRA', code: 'ZONE_IN_USE', detail: 'DPD Portugal' }]);
+    expect((await service.getStoreSettings()).shippingCountries[0].zones).toEqual(['PT-MADEIRA', 'PT-AZORES']);
+    await expect(
+      service.updateStoreSettings({ shippingCountries: [{ country: 'PT', zones: ['PT-MADEIRA'] }] } as any)
+    ).resolves.toMatchObject({
+      shippingCountries: [{ country: 'PT', active: true, zones: ['PT-MADEIRA'] }],
     });
   });
 

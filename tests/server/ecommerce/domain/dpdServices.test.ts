@@ -3,13 +3,20 @@ import {
   DPD_SERVICE_DEFAULTS,
   DpdServices,
   dpdActivationIssues,
-  dpdServedMarkets,
+  dpdServedCountries,
   normalizeDpdServices,
   readDpdServices,
 } from '../../../../server/src/services/modules/ecommerce/domain/dpdServices';
 
-const MARKETS = new Set(['PT', 'PT-ISL', 'ES']);
+const MARKETS = [
+  { country: 'PT', active: true, zones: [] as string[] },
+  { country: 'ES', active: true, zones: [] as string[] },
+];
+/** Portugal with the island zones: priced per zone, without a base rate. */
+const ZONED = [{ country: 'PT', active: true, zones: ['PT-MADEIRA', 'PT-AZORES'] }, MARKETS[1]];
 const RATE = [{ upTo: null, price: 500 }];
+/** A country's base-only rates, as normalized/stored. */
+const B = (brackets: unknown) => ({ base: brackets, zones: {} });
 
 const services = (over: Partial<Record<'EXPRESS' | 'PICKUP', Partial<DpdServices['EXPRESS']>>> = {}): DpdServices => ({
   EXPRESS: { ...DPD_SERVICE_DEFAULTS.EXPRESS, ...over.EXPRESS },
@@ -34,7 +41,7 @@ describe('normalizeDpdServices', () => {
       errors
     );
     expect(errors).toEqual([]);
-    expect(out.EXPRESS).toEqual({ active: true, name: { en: 'Fast' }, tax: 6, rates: { PT: RATE } });
+    expect(out.EXPRESS).toEqual({ active: true, name: { en: 'Fast' }, tax: 6, rates: { PT: B(RATE) } });
     expect(out.PICKUP).toEqual(DPD_SERVICE_DEFAULTS.PICKUP);
   });
 
@@ -45,29 +52,30 @@ describe('normalizeDpdServices', () => {
     expect(out.PICKUP.name).toEqual({ en: 'DPD Pickup', pt: 'DPD Pickup' });
   });
 
-  it('rates for a non-store market fail with the manual-method code, under the service path', () => {
+  it('rates for a non-shipping country fail with the manual-method code, under the service path', () => {
     const errors: any[] = [];
     normalizeDpdServices({ PICKUP: { rates: { FR: RATE } } }, MARKETS, errors);
     expect(errors).toEqual([{ path: 'services.PICKUP.rates.FR', code: 'invalid_country' }]);
   });
 
-  it('accepts PT-ISL rates when it is a store market', () => {
+  it('accepts zone rates for configured zones', () => {
     const errors: any[] = [];
-    const out = normalizeDpdServices({ EXPRESS: { rates: { 'PT-ISL': RATE } } }, MARKETS, errors);
+    const rates = { PT: { base: null, zones: { 'PT-MADEIRA': { mode: 'CUSTOM', brackets: RATE }, 'PT-AZORES': { mode: 'OFF' } } } };
+    const out = normalizeDpdServices({ EXPRESS: { rates } }, ZONED, errors);
     expect(errors).toEqual([]);
-    expect(out.EXPRESS.rates).toEqual({ 'PT-ISL': RATE });
+    expect(out.EXPRESS.rates).toEqual(rates);
   });
 
-  it('PICKUP rates only for PT and PT-ISL: another store market fails with the invalid-market code', () => {
+  it('PICKUP rates only for Portugal: another shipping country fails with the invalid-country code', () => {
     const errors: any[] = [];
     const out = normalizeDpdServices(
-      { PICKUP: { rates: { PT: RATE, 'PT-ISL': RATE, es: RATE } }, EXPRESS: { rates: { ES: RATE } } },
+      { PICKUP: { rates: { PT: RATE, es: RATE } }, EXPRESS: { rates: { ES: RATE } } },
       MARKETS,
       errors
     );
     expect(errors).toEqual([{ path: 'services.PICKUP.rates.ES', code: 'invalid_country' }]);
-    expect(out.PICKUP.rates).toEqual({ PT: RATE, 'PT-ISL': RATE });
-    expect(out.EXPRESS.rates).toEqual({ ES: RATE });
+    expect(out.PICKUP.rates).toEqual({ PT: B(RATE) });
+    expect(out.EXPRESS.rates).toEqual({ ES: B(RATE) });
   });
 
   it('only active === true activates a service', () => {
@@ -90,7 +98,7 @@ describe('normalizeDpdServices', () => {
     expect(errors).toEqual(
       expect.arrayContaining([
         { path: 'services.EXPRESS.tax', code: 'out_of_range' },
-        { path: 'services.EXPRESS.rates.PT.0.price', code: 'out_of_range' },
+        { path: 'services.EXPRESS.rates.PT.base.0.price', code: 'out_of_range' },
         { path: 'services.PICKUP.tax', code: 'invalid_number' },
       ])
     );
@@ -107,14 +115,19 @@ describe('readDpdServices', () => {
   it('reads stored services leniently', () => {
     expect(readDpdServices(undefined)).toEqual(DPD_SERVICE_DEFAULTS);
     const read = readDpdServices({ EXPRESS: { active: true, name: { en: 'X' }, tax: 6, rates: { PT: RATE, bad: 1 } } });
-    expect(read.EXPRESS).toEqual({ active: true, name: { en: 'X' }, tax: 6, rates: { PT: RATE } });
+    expect(read.EXPRESS).toEqual({ active: true, name: { en: 'X' }, tax: 6, rates: { PT: B(RATE) } });
     expect(read.PICKUP).toEqual(DPD_SERVICE_DEFAULTS.PICKUP);
   });
 
-  it('PICKUP keeps only its PT and PT-ISL rates (older configs may hold others)', () => {
+  it('PICKUP keeps only its Portugal rates; old PT-ISL rates become the island zones', () => {
     const read = readDpdServices({ PICKUP: { rates: { PT: RATE, ES: RATE, 'PT-ISL': RATE } }, EXPRESS: { rates: { ES: RATE } } });
-    expect(read.PICKUP.rates).toEqual({ PT: RATE, 'PT-ISL': RATE });
-    expect(read.EXPRESS.rates).toEqual({ ES: RATE });
+    expect(read.PICKUP.rates).toEqual({
+      PT: {
+        base: RATE,
+        zones: { 'PT-MADEIRA': { mode: 'CUSTOM', brackets: RATE }, 'PT-AZORES': { mode: 'CUSTOM', brackets: RATE } },
+      },
+    });
+    expect(read.EXPRESS.rates).toEqual({ ES: B(RATE) });
   });
 });
 
@@ -142,17 +155,21 @@ describe('dpdActivationIssues', () => {
   });
 });
 
-describe('dpdServedMarkets', () => {
-  it('is the union of the active services rate markets, limited to the store markets', () => {
+describe('dpdServedCountries', () => {
+  it('active countries with a rate in an active service, in their order', () => {
     const s = services({
-      EXPRESS: { active: true, rates: { PT: RATE, ES: RATE } },
-      PICKUP: { active: true, rates: { PT: RATE, 'PT-ISL': RATE } },
+      EXPRESS: { active: true, rates: { ES: B(RATE) } as any },
+      PICKUP: { active: true, rates: { PT: { base: null, zones: { 'PT-MADEIRA': { mode: 'CUSTOM', brackets: RATE } } } } as any },
     });
-    expect(dpdServedMarkets(s, ['PT', 'PT-ISL'])).toEqual(['PT', 'PT-ISL']);
+    expect(dpdServedCountries(s, MARKETS)).toEqual(['PT', 'ES']);
+    expect(dpdServedCountries(s, [{ ...MARKETS[0], active: false }, MARKETS[1]])).toEqual(['ES']);
   });
 
-  it('ignores inactive services', () => {
-    const s = services({ EXPRESS: { active: false, rates: { PT: RATE } }, PICKUP: { active: true, rates: { ES: RATE } } });
-    expect(dpdServedMarkets(s, ['PT', 'ES'])).toEqual(['ES']);
+  it('ignores inactive services and countries with only unavailable zones', () => {
+    const s = services({
+      EXPRESS: { active: false, rates: { PT: B(RATE) } as any },
+      PICKUP: { active: true, rates: { PT: { base: null, zones: { 'PT-AZORES': { mode: 'OFF' } } } } as any },
+    });
+    expect(dpdServedCountries(s, MARKETS)).toEqual([]);
   });
 });

@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { useShippingZones } from '../../hooks/useShippingZones';
 import { useIntl } from 'react-intl';
 import { Box, Button, Flex, IconButton, Modal, Typography } from '@strapi/design-system';
 import { Pencil, Trash } from '@strapi/icons';
@@ -15,6 +16,7 @@ import {
   marketsWithoutStores,
   storePickupToDraft,
   storesOfRemovedMarkets,
+  storesOfZone,
   withoutMarketStores,
   withoutStoreErrors,
   type StoreDraft,
@@ -22,7 +24,7 @@ import {
   type StorePickupDraft,
   type StorePickupErrors,
 } from '../../utils/storePickupForm';
-import type { ManualMethodDraft } from '../../utils/manualMethodForm';
+import { newBracketRows, type ManualMethodDraft } from '../../utils/manualMethodForm';
 import type { StorePickupConfig, StorePickupInput } from '../../settingsTypes';
 
 /** Up to this many stores per market (as the server). */
@@ -54,12 +56,14 @@ const StorePickupModal = ({ config, locales, defaultLocale, markets, onClose, on
   const t = (key: string, values?: Record<string, any>) =>
     formatMessage({ id: getTranslation(key) }, values);
 
+  const zones = useShippingZones();
   const [draft, setDraft] = useState<StorePickupDraft>(() =>
     storePickupToDraft(
       config,
       locales.map((l) => l.code),
       uiLocale,
-      markets
+      markets,
+      zones
     )
   );
   const [errors, setErrors] = useState<StorePickupErrors>({});
@@ -102,7 +106,7 @@ const StorePickupModal = ({ config, locales, defaultLocale, markets, onClose, on
 
   const save = async () => {
     if (saving) return;
-    const result = draftToStorePickup(draft, defaultLocale);
+    const result = draftToStorePickup(draft, defaultLocale, zones);
     if (!result.config) {
       showErrors(result.errors);
       return;
@@ -132,6 +136,21 @@ const StorePickupModal = ({ config, locales, defaultLocale, markets, onClose, on
     if (index === null) {
       setStores(market, (list) => [...list, store]);
       clearError(`stores.${market}`);
+      // The zone's first store: the zone gets a rate to fill in.
+      const zone = store.zone;
+      if (zone && draft.zones[market]?.[zone]?.mode !== 'CUSTOM') {
+        setDraft((d) => ({
+          ...d,
+          zones: {
+            ...d.zones,
+            [market]: {
+              ...(d.zones[market] ?? {}),
+              [zone]: { mode: 'CUSTOM', rows: newBracketRows() },
+            },
+          },
+        }));
+        clearError(`rates.${market}.zones.${zone}`);
+      }
     } else {
       setStores(market, (list) => list.map((s, i) => (i === index ? store : s)));
       clearErrorsUnder(`stores.${market}.${index}`);
@@ -179,27 +198,115 @@ const StorePickupModal = ({ config, locales, defaultLocale, markets, onClose, on
   /** Selected markets with rates and no store: not offered (warned in their card). */
   const unserved = marketsWithoutStores(draft);
 
+  /** One list of stores (with their index in the country list), each with edit and remove. */
+  const storeList = (
+    market: string,
+    marketName: string,
+    entries: { index: number; store: StoreDraft }[]
+  ) => (
+    <Flex direction="column" alignItems="stretch" gap={1}>
+      {entries.map(({ index, store }) => {
+        const invalid = Object.keys(storeErrors(market, index)).length > 0;
+        const line = [store.address, store.address2].filter((v) => v.trim()).join(', ');
+        return (
+          <Box
+            key={store.key}
+            background="neutral0"
+            hasRadius
+            borderColor={invalid ? 'danger600' : 'neutral200'}
+            paddingTop={2}
+            paddingBottom={2}
+            paddingLeft={3}
+            paddingRight={2}
+          >
+            <Flex justifyContent="space-between" alignItems="center" gap={2}>
+              <Flex direction="column" alignItems="flex-start" gap={0} style={{ minWidth: 0 }}>
+                <Typography variant="omega" fontWeight="bold" textColor="neutral800">
+                  {store.name}
+                </Typography>
+                <Typography variant="pi" textColor="neutral600">
+                  {`${line} · ${store.postalCode} ${store.city}`}
+                </Typography>
+                {invalid && (
+                  <Typography variant="pi" textColor="danger600" role="alert">
+                    {t('ecommerce.settings.storePickup.stores.invalid')}
+                  </Typography>
+                )}
+              </Flex>
+              <Flex gap={1} shrink={0}>
+                <IconButton
+                  label={`${t('ecommerce.settings.storePickup.stores.edit')}: ${store.name}`}
+                  variant="ghost"
+                  onClick={() => setEditing({ market, marketName, index, store })}
+                >
+                  <Pencil />
+                </IconButton>
+                <IconButton
+                  label={`${t('ecommerce.settings.storePickup.stores.remove')}: ${store.name}`}
+                  variant="ghost"
+                  onClick={() => askRemoveStore(market, index, store)}
+                >
+                  <Trash />
+                </IconButton>
+              </Flex>
+            </Flex>
+          </Box>
+        );
+      })}
+    </Flex>
+  );
+
+  /** The "Stores" heading with its Add button; a new store belongs to `zone` (null: no zones). */
+  const storesHeader = (market: string, marketName: string, zone: string | null) => (
+    <Flex justifyContent="space-between" alignItems="center" gap={2}>
+      <Typography variant="sigma" textColor="neutral600" tag="h4">
+        {t('ecommerce.settings.storePickup.stores.title')}
+      </Typography>
+      <Button
+        variant="secondary"
+        size="S"
+        disabled={(draft.stores[market] ?? []).length >= MAX_STORES}
+        aria-label={`${t('ecommerce.settings.storePickup.stores.add')}: ${marketName}`}
+        onClick={() =>
+          setEditing({ market, marketName, index: null, store: { ...emptyStoreDraft(), zone } })
+        }
+      >
+        {t('ecommerce.settings.storePickup.stores.add')}
+      </Button>
+    </Flex>
+  );
+
+  const listErrorOf = (market: string) =>
+    errors[`stores.${market}`] ? (
+      <Typography variant="pi" textColor="danger600" role="alert">
+        {t(`ecommerce.settings.errors.${errors[`stores.${market}`]}`)}
+      </Typography>
+    ) : null;
+
+  /**
+   * The stores at the end of a country's card. A country with zones has them inside each zone; here
+   * only those in none of its zones (not offered), if any.
+   */
   const marketStores = (market: string, marketName: string) => {
+    if ((zones[market] ?? []).length) {
+      const outside = storesOfZone(draft, market, null);
+      if (!outside.length) return listErrorOf(market);
+      return (
+        <Flex direction="column" alignItems="stretch" gap={2} paddingTop={2}>
+          <Box padding={3} hasRadius style={{ background: NOTICE_BACKGROUND }}>
+            <Typography variant="omega" style={{ color: NOTICE_TEXT }}>
+              {t('ecommerce.settings.storePickup.outsideZones')}
+            </Typography>
+          </Box>
+          {storeList(market, marketName, outside)}
+          {listErrorOf(market)}
+        </Flex>
+      );
+    }
     const stores = draft.stores[market] ?? [];
-    const listError = errors[`stores.${market}`];
     return (
       <Flex direction="column" alignItems="stretch" gap={2} paddingTop={2}>
-        <Flex justifyContent="space-between" alignItems="center" gap={2}>
-          <Typography variant="sigma" textColor="neutral600" tag="h4">
-            {t('ecommerce.settings.storePickup.stores.title')}
-          </Typography>
-          <Button
-            variant="secondary"
-            size="S"
-            disabled={stores.length >= MAX_STORES}
-            aria-label={`${t('ecommerce.settings.storePickup.stores.add')}: ${marketName}`}
-            onClick={() =>
-              setEditing({ market, marketName, index: null, store: emptyStoreDraft() })
-            }
-          >
-            {t('ecommerce.settings.storePickup.stores.add')}
-          </Button>
-        </Flex>
+        {storesHeader(market, marketName, null)}
         {unserved.includes(market) ? (
           <Box padding={3} hasRadius style={{ background: NOTICE_BACKGROUND }}>
             <Typography variant="omega" style={{ color: NOTICE_TEXT }}>
@@ -207,70 +314,24 @@ const StorePickupModal = ({ config, locales, defaultLocale, markets, onClose, on
             </Typography>
           </Box>
         ) : (
-          <Flex direction="column" alignItems="stretch" gap={1}>
-            {stores.map((store, index) => {
-              const invalid = Object.keys(storeErrors(market, index)).length > 0;
-              const line = [store.address, store.address2].filter((v) => v.trim()).join(', ');
-              return (
-                <Box
-                  key={store.key}
-                  background="neutral0"
-                  hasRadius
-                  borderColor={invalid ? 'danger600' : 'neutral200'}
-                  paddingTop={2}
-                  paddingBottom={2}
-                  paddingLeft={3}
-                  paddingRight={2}
-                >
-                  <Flex justifyContent="space-between" alignItems="center" gap={2}>
-                    <Flex
-                      direction="column"
-                      alignItems="flex-start"
-                      gap={0}
-                      style={{ minWidth: 0 }}
-                    >
-                      <Typography variant="omega" fontWeight="bold" textColor="neutral800">
-                        {store.name}
-                      </Typography>
-                      <Typography variant="pi" textColor="neutral600">
-                        {`${line} · ${store.postalCode} ${store.city}`}
-                      </Typography>
-                      {invalid && (
-                        <Typography variant="pi" textColor="danger600" role="alert">
-                          {t('ecommerce.settings.storePickup.stores.invalid')}
-                        </Typography>
-                      )}
-                    </Flex>
-                    <Flex gap={1} shrink={0}>
-                      <IconButton
-                        label={`${t('ecommerce.settings.storePickup.stores.edit')}: ${store.name}`}
-                        variant="ghost"
-                        onClick={() => setEditing({ market, marketName, index, store })}
-                      >
-                        <Pencil />
-                      </IconButton>
-                      <IconButton
-                        label={`${t('ecommerce.settings.storePickup.stores.remove')}: ${store.name}`}
-                        variant="ghost"
-                        onClick={() => askRemoveStore(market, index, store)}
-                      >
-                        <Trash />
-                      </IconButton>
-                    </Flex>
-                  </Flex>
-                </Box>
-              );
-            })}
-          </Flex>
+          storeList(
+            market,
+            marketName,
+            stores.map((store, index) => ({ index, store }))
+          )
         )}
-        {listError && (
-          <Typography variant="pi" textColor="danger600" role="alert">
-            {t(`ecommerce.settings.errors.${listError}`)}
-          </Typography>
-        )}
+        {listErrorOf(market)}
       </Flex>
     );
   };
+
+  /** A zone's stores (store pickup in a country with zones). */
+  const zoneStores = (market: string, zone: string, label: string) => (
+    <Flex direction="column" alignItems="stretch" gap={2}>
+      {storesHeader(market, label, zone)}
+      {storeList(market, label, storesOfZone(draft, market, zone))}
+    </Flex>
+  );
 
   return (
     <>
@@ -301,6 +362,11 @@ const StorePickupModal = ({ config, locales, defaultLocale, markets, onClose, on
                 required={false}
                 emptyText={t('ecommerce.settings.storePickup.noMarketsSelected')}
                 marketFooter={marketStores}
+                perZone={{
+                  hasStores: (market, zone) => storesOfZone(draft, market, zone).length > 0,
+                  noStoresText: t('ecommerce.settings.storePickup.zoneNoStores'),
+                  zoneFooter: zoneStores,
+                }}
               />
             </Flex>
           </Modal.Body>
@@ -308,7 +374,12 @@ const StorePickupModal = ({ config, locales, defaultLocale, markets, onClose, on
             <Button variant="tertiary" onClick={onClose}>
               {t('ecommerce.settings.cancel')}
             </Button>
-            <Button variant="secondary" onClick={save} loading={saving} disabled={markets.length === 0}>
+            <Button
+              variant="secondary"
+              onClick={save}
+              loading={saving}
+              disabled={markets.length === 0}
+            >
               {t('ecommerce.settings.save')}
             </Button>
           </Modal.Footer>
@@ -334,7 +405,9 @@ const StorePickupModal = ({ config, locales, defaultLocale, markets, onClose, on
         text={
           <Flex direction="column" gap={2}>
             <Typography>
-              {t('ecommerce.settings.storePickup.removeStores.text', { count: removal?.stores.length ?? 0 })}
+              {t('ecommerce.settings.storePickup.removeStores.text', {
+                count: removal?.stores.length ?? 0,
+              })}
             </Typography>
             {removal?.stores.map((store) => (
               <Typography key={store.key} fontWeight="bold">

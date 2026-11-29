@@ -11,6 +11,9 @@ import {
 import sharp from 'sharp';
 import { UIDS, makeStrapi } from './helpers/settingsStrapi';
 
+/** Shipping countries, whole territory, active. */
+const C = (...codes: string[]) => codes.map((country) => ({ country, active: true, zones: [] as string[] }));
+
 const STRIPE_KEY = 'sk_test_51ABCDEFsecretvalue9876';
 const MOLONI = {
   config: { clientId: 'cid', username: 'user', companyId: 5 },
@@ -421,7 +424,7 @@ describe('EcommerceSettingsService — Stripe return paths', () => {
   });
 });
 
-describe('EcommerceSettingsService — carrier markets', () => {
+describe('EcommerceSettingsService — carrier countries', () => {
   afterEach(() => __resetRegistryForTests());
   const CTT = {
     config: { clientId: 'c', contractNumber: 'n', username: 'u' },
@@ -429,46 +432,46 @@ describe('EcommerceSettingsService — carrier markets', () => {
   };
   const withMarkets = async () => {
     const ctx = makeStrapi();
-    await ctx.service.updateStoreSettings({ markets: ['PT', 'ES'] });
+    await ctx.service.updateStoreSettings({ shippingCountries: C('PT', 'ES') });
     return ctx;
   };
 
   it('stores unique country codes in the order received', async () => {
     const { service } = await withMarkets();
-    const view = await service.updateIntegration('ctt-expresso', { config: { markets: ['ES', 'PT', 'ES'] } });
-    expect(view.config.markets).toEqual(['ES', 'PT']);
-    expect((await service.getRuntime('ctt-expresso'))!.config.markets).toEqual(['ES', 'PT']);
+    const view = await service.updateIntegration('ctt-expresso', { config: { countries: ['ES', 'PT', 'ES'] } });
+    expect(view.config.countries).toEqual(['ES', 'PT']);
+    expect((await service.getRuntime('ctt-expresso'))!.config.countries).toEqual(['ES', 'PT']);
   });
 
-  it('rejects countries that are not store markets, active or not', async () => {
+  it('rejects countries that are not shipping countries, active or not', async () => {
     const { service } = await withMarkets();
-    const err: any = await service.updateIntegration('ctt-expresso', { config: { markets: ['DE'] } }).catch((e) => e);
+    const err: any = await service.updateIntegration('ctt-expresso', { config: { countries: ['DE'] } }).catch((e) => e);
     expect(err).toBeInstanceOf(EcommerceValidationError);
-    expect(err.errors).toEqual([{ path: 'config.markets', code: 'invalid_country' }]);
-    const bad: any = await service.updateIntegration('ctt-expresso', { config: { markets: ['pt'] } }).catch((e) => e);
-    expect(bad.errors).toEqual([{ path: 'config.markets', code: 'invalid_country' }]);
+    expect(err.errors).toEqual([{ path: 'config.countries', code: 'invalid_country' }]);
+    const bad: any = await service.updateIntegration('ctt-expresso', { config: { countries: ['pt'] } }).catch((e) => e);
+    expect(bad.errors).toEqual([{ path: 'config.countries', code: 'invalid_country' }]);
   });
 
-  it('activating CTT requires at least one market', async () => {
+  it('activating CTT requires at least one country', async () => {
     const { service } = await withMarkets();
     await service.updateIntegration('ctt-expresso', CTT);
     const err: any = await service.setActive('ctt-expresso', true).catch((e) => e);
     expect(err).toBeInstanceOf(EcommerceValidationError);
-    expect(err.errors).toEqual([{ path: 'config.markets', code: 'required' }]);
-    await service.updateIntegration('ctt-expresso', { config: { markets: ['PT'] } });
+    expect(err.errors).toEqual([{ path: 'config.countries', code: 'required' }]);
+    await service.updateIntegration('ctt-expresso', { config: { countries: ['PT'] } });
     expect((await service.setActive('ctt-expresso', true)).active).toBe(true);
   });
 
-  it('markets are required like any other field: saving without them only fails while active', async () => {
+  it('countries are required like any other field: saving without them only fails while active', async () => {
     const { service } = await withMarkets();
-    const saved = await service.updateIntegration('ctt-expresso', { ...CTT, config: { ...CTT.config, markets: [] } });
-    expect(saved.config.markets).toEqual([]);
-    await service.updateIntegration('ctt-expresso', { config: { markets: ['PT'] } });
+    const saved = await service.updateIntegration('ctt-expresso', { ...CTT, config: { ...CTT.config, countries: [] } });
+    expect(saved.config.countries).toEqual([]);
+    await service.updateIntegration('ctt-expresso', { config: { countries: ['PT'] } });
     await service.setActive('ctt-expresso', true);
-    const err: any = await service.updateIntegration('ctt-expresso', { config: { markets: [] } }).catch((e) => e);
+    const err: any = await service.updateIntegration('ctt-expresso', { config: { countries: [] } }).catch((e) => e);
     expect(err).toBeInstanceOf(EcommerceValidationError);
-    expect(err.errors).toEqual([{ path: 'config.markets', code: 'required' }]);
-    expect((await service.getRuntime('ctt-expresso'))!.config.markets).toEqual(['PT']);
+    expect(err.errors).toEqual([{ path: 'config.countries', code: 'required' }]);
+    expect((await service.getRuntime('ctt-expresso'))!.config.countries).toEqual(['PT']);
   });
 });
 
@@ -481,7 +484,7 @@ describe('EcommerceSettingsService — store settings', () => {
       brandColor: '#4945ff',
       storefrontUrl: null,
       timezone: 'Europe/Lisbon',
-      markets: ['PT'],
+      shippingCountries: C('PT'),
       supportEmail: null,
       storefrontApiTokenId: null,
       checkoutSessionTtlHours: 168,
@@ -553,11 +556,11 @@ describe('EcommerceSettingsService — store settings', () => {
   it('persists one row per key and audits', async () => {
     const { service, tables } = makeStrapi();
     const res = await service.updateStoreSettings(
-      { storeName: 'Loja', storefrontUrl: 'https://shop.example.com', markets: ['PT', 'ES'] },
+      { storeName: 'Loja', storefrontUrl: 'https://shop.example.com', shippingCountries: C('PT', 'ES') },
       '3'
     );
-    expect(res).toMatchObject({ storeName: 'Loja', storefrontUrl: 'https://shop.example.com', markets: ['PT', 'ES'] });
-    expect(tables[UIDS.storeSetting].map((r) => r.key).sort()).toEqual(['markets', 'storeName', 'storefrontUrl']);
+    expect(res).toMatchObject({ storeName: 'Loja', storefrontUrl: 'https://shop.example.com', shippingCountries: C('PT', 'ES') });
+    expect(tables[UIDS.storeSetting].map((r) => r.key).sort()).toEqual(['shippingCountries', 'storeName', 'storefrontUrl']);
     await service.updateStoreSettings({ storeName: 'Loja 2' }, '3');
     expect(tables[UIDS.storeSetting]).toHaveLength(3);
     expect((await service.getStoreSettings()).storeName).toBe('Loja 2');
@@ -566,20 +569,20 @@ describe('EcommerceSettingsService — store settings', () => {
 
   it('stores each value wrapped in a JSON object (MariaDB json_valid) and unwraps it on read', async () => {
     const { service, tables } = makeStrapi();
-    await service.updateStoreSettings({ storeName: 'Loja Teste', markets: ['ES'] }, '1');
+    await service.updateStoreSettings({ storeName: 'Loja Teste', shippingCountries: C('ES') }, '1');
     const row = tables[UIDS.storeSetting].find((r) => r.key === 'storeName');
     expect(row.value).toEqual({ v: 'Loja Teste' });
     const settings = await service.getStoreSettings();
     expect(settings.storeName).toBe('Loja Teste');
-    expect(settings.markets).toEqual(['ES']);
+    expect(settings.shippingCountries).toEqual(C('ES'));
   });
 
   it('reads legacy rows whose value is not wrapped', async () => {
     const { service, tables } = makeStrapi();
-    tables[UIDS.storeSetting].push({ id: 50, key: 'markets', value: ['FR'] });
+    tables[UIDS.storeSetting].push({ id: 50, key: 'shippingCountries', value: C('FR') });
     tables[UIDS.storeSetting].push({ id: 51, key: 'storeName', value: 'Legacy' });
     const settings = await service.getStoreSettings();
-    expect(settings.markets).toEqual(['FR']);
+    expect(settings.shippingCountries).toEqual(C('FR'));
     expect(settings.storeName).toBe('Legacy');
   });
 
@@ -599,7 +602,7 @@ describe('EcommerceSettingsService — store settings', () => {
           storefrontUrl: '/relative',
           brandColor: '#fff',
           timezone: 'Mars/Olympus',
-          markets: ['PT', 'pt', 'ZZ'],
+          shippingCountries: [{ country: 'PT' }, { country: 'pt' }, { country: 'ZZ' }] as any,
           supportEmail: 'not-an-email',
         },
         '1'
@@ -612,67 +615,112 @@ describe('EcommerceSettingsService — store settings', () => {
         { path: 'storefrontUrl', code: 'invalid_url' },
         { path: 'brandColor', code: 'invalid_color' },
         { path: 'timezone', code: 'invalid_timezone' },
-        { path: 'markets.1', code: 'invalid_country' },
-        { path: 'markets.2', code: 'invalid_country' },
+        { path: 'shippingCountries.1.country', code: 'duplicate' },
+        { path: 'shippingCountries.2.country', code: 'invalid_country' },
         { path: 'supportEmail', code: 'invalid_email' },
       ])
     );
     expect(tables[UIDS.storeSetting]).toHaveLength(0);
   });
 
-  it('markets accept Portugal - Ilhas (PT-ISL) and no other region code', async () => {
+  it('shipping countries take catalog zones of their own country only', async () => {
     const { service } = makeStrapi();
-    expect((await service.updateStoreSettings({ markets: ['PT', 'PT-ISL'] })).markets).toEqual(['PT', 'PT-ISL']);
-    await expect(service.updateStoreSettings({ markets: ['XX-ISL'] })).rejects.toMatchObject({
-      errors: [{ path: 'markets.0', code: 'invalid_country' }],
+    const saved = await service.updateStoreSettings({
+      shippingCountries: [{ country: 'PT', active: true, zones: ['PT-MADEIRA', 'PT-AZORES'] }, { country: 'ES', active: false }],
+    } as any);
+    expect(saved.shippingCountries).toEqual([
+      { country: 'PT', active: true, zones: ['PT-MADEIRA', 'PT-AZORES'] },
+      { country: 'ES', active: false, zones: [] },
+    ]);
+    await expect(
+      service.updateStoreSettings({ shippingCountries: [{ country: 'PT', zones: ['ES-CANARIAS'] }] } as any)
+    ).rejects.toMatchObject({ errors: [{ path: 'shippingCountries.0.zones.0', code: 'invalid_zone' }] });
+    await expect(service.updateStoreSettings({ shippingCountries: [{ country: 'PT-ISL' }] } as any)).rejects.toMatchObject({
+      errors: [{ path: 'shippingCountries.0.country', code: 'invalid_country' }],
     });
   });
 
-  it('a manual method can price PT-ISL once it is a store market', async () => {
+  it('a manual method in a country with zones has no base rate', async () => {
     const { service } = makeStrapi();
-    await service.updateStoreSettings({ markets: ['PT'] });
-    const rates = { PT: [{ upTo: null, price: 350 }], 'PT-ISL': [{ upTo: null, price: 900 }] };
-    await expect(service.createManualMethod({ name: { en: 'Mail' }, rates })).rejects.toMatchObject({
-      errors: [{ path: 'rates.PT-ISL', code: 'invalid_country' }],
+    await service.updateStoreSettings({ shippingCountries: [{ country: 'PT', zones: ['PT-MADEIRA'] }] } as any);
+    await expect(
+      service.createManualMethod({ name: { en: 'Mail' }, rates: { PT: { base: [{ upTo: null, price: 350 }], zones: {} } } } as any)
+    ).rejects.toMatchObject({ errors: [{ path: 'rates.PT.base', code: 'zone_rates_only' }] });
+  });
+
+  it('a manual method can price a zone once it is configured', async () => {
+    const { service } = makeStrapi();
+    const flat = (price: number) => [{ upTo: null, price }];
+    const rates = { PT: { base: null, zones: { 'PT-MADEIRA': { mode: 'CUSTOM', brackets: flat(900) } } } };
+    await expect(service.createManualMethod({ name: { en: 'Mail' }, rates } as any)).rejects.toMatchObject({
+      errors: expect.arrayContaining([{ path: 'rates.PT.zones.PT-MADEIRA', code: 'invalid_zone' }]),
     });
-    await service.updateStoreSettings({ markets: ['PT', 'PT-ISL'] });
-    const created = await service.createManualMethod({ name: { en: 'Mail' }, rates });
+    await service.updateStoreSettings({ shippingCountries: [{ country: 'PT', zones: ['PT-MADEIRA'] }] } as any);
+    const created = await service.createManualMethod({ name: { en: 'Mail' }, rates } as any);
     expect(created.rates).toEqual(rates);
     expect((await service.listManualMethods())[0].rates).toEqual(rates);
   });
 
-  it('markets are required', async () => {
+  it('an old-shape method row reads as base rates', async () => {
+    const { service, tables } = makeStrapi();
+    tables[UIDS.manualShippingMethod].push({ id: 7, name: { en: 'Old' }, rates: { PT: [{ upTo: null, price: 350 }] }, tax: 23, active: true, position: 1 });
+    expect((await service.listManualMethods())[0].rates).toEqual({ PT: { base: [{ upTo: null, price: 350 }], zones: {} } });
+  });
+
+  it('shipping countries are required', async () => {
     const { service } = makeStrapi();
-    await expect(service.updateStoreSettings({ markets: [] })).rejects.toMatchObject({
-      errors: [{ path: 'markets', code: 'required' }],
+    await expect(service.updateStoreSettings({ shippingCountries: [] })).rejects.toMatchObject({
+      errors: [{ path: 'shippingCountries', code: 'required' }],
     });
   });
 
-  it('removing a market still used by a manual method fails with MARKET_IN_USE and saves nothing', async () => {
+  it('removing a country still used by a manual method fails with COUNTRY_IN_USE and saves nothing', async () => {
     const { service, tables } = makeStrapi();
-    await service.updateStoreSettings({ markets: ['PT', 'ES', 'FR'] });
+    await service.updateStoreSettings({ shippingCountries: C('PT', 'ES', 'FR') });
     await service.createManualMethod({
       name: { en: 'Mail' },
       rates: { PT: [{ upTo: null, price: 350 }], ES: [{ upTo: null, price: 650 }] },
-    });
+    } as any);
     const rowsBefore = JSON.stringify(tables[UIDS.storeSetting]);
-    const err: any = await service.updateStoreSettings({ storeName: 'Nova', markets: ['ES', 'FR'] }).catch((e) => e);
+    const err: any = await service.updateStoreSettings({ storeName: 'Nova', shippingCountries: C('ES', 'FR') }).catch((e) => e);
     expect(err).toBeInstanceOf(EcommerceValidationError);
-    expect(err.errors).toEqual([{ path: 'markets', code: 'MARKET_IN_USE', detail: 'Mail' }]);
+    expect(err.errors).toEqual([{ path: 'shippingCountries.PT', code: 'COUNTRY_IN_USE', detail: 'Mail' }]);
     expect(JSON.stringify(tables[UIDS.storeSetting])).toBe(rowsBefore);
     expect((await service.getStoreSettings()).storeName).toBe('');
 
-    const res = await service.updateStoreSettings({ markets: ['PT', 'ES'] });
-    expect(res.markets).toEqual(['PT', 'ES']);
+    const res = await service.updateStoreSettings({ shippingCountries: C('PT', 'ES') });
+    expect(res.shippingCountries).toEqual(C('PT', 'ES'));
   });
 
-  it('removing a market still used by a CTT integration fails with the provider name', async () => {
+  it('deactivating a used country is allowed', async () => {
     const { service } = makeStrapi();
-    await service.updateStoreSettings({ markets: ['PT', 'ES'] });
-    await service.updateIntegration('ctt-expresso', { config: { markets: ['PT'] } });
-    const err: any = await service.updateStoreSettings({ markets: ['ES'] }).catch((e) => e);
-    expect(err.errors).toEqual([{ path: 'markets', code: 'MARKET_IN_USE', detail: 'CTT Expresso' }]);
-    expect((await service.getStoreSettings()).markets).toEqual(['PT', 'ES']);
+    await service.createManualMethod({ name: { en: 'Mail' }, rates: { PT: [{ upTo: null, price: 350 }] } } as any);
+    const res = await service.updateStoreSettings({ shippingCountries: [{ country: 'PT', active: false }] } as any);
+    expect(res.shippingCountries).toEqual([{ country: 'PT', active: false, zones: [] }]);
+  });
+
+  it('removing a zone a method prices fails with ZONE_IN_USE; an unused zone goes', async () => {
+    const { service } = makeStrapi();
+    await service.updateStoreSettings({ shippingCountries: [{ country: 'PT', zones: ['PT-MADEIRA', 'PT-AZORES'] }] } as any);
+    await service.createManualMethod({
+      name: { en: 'Mail' },
+      rates: { PT: { base: null, zones: { 'PT-MADEIRA': { mode: 'CUSTOM', brackets: [{ upTo: null, price: 350 }] }, 'PT-AZORES': { mode: 'OFF' } } } },
+    } as any);
+    const err: any = await service
+      .updateStoreSettings({ shippingCountries: [{ country: 'PT', zones: ['PT-MADEIRA'] }] } as any)
+      .catch((e) => e);
+    expect(err.errors).toEqual([{ path: 'shippingCountries.PT.PT-AZORES', code: 'ZONE_IN_USE', detail: 'Mail' }]);
+    const res = await service.updateStoreSettings({ shippingCountries: [{ country: 'PT', zones: ['PT-MADEIRA', 'PT-AZORES'] }] } as any);
+    expect(res.shippingCountries[0].zones).toEqual(['PT-MADEIRA', 'PT-AZORES']);
+  });
+
+  it('removing a country still used by a CTT integration fails with the provider name', async () => {
+    const { service } = makeStrapi();
+    await service.updateStoreSettings({ shippingCountries: C('PT', 'ES') });
+    await service.updateIntegration('ctt-expresso', { config: { countries: ['PT'] } });
+    const err: any = await service.updateStoreSettings({ shippingCountries: C('ES') }).catch((e) => e);
+    expect(err.errors).toEqual([{ path: 'shippingCountries.PT', code: 'COUNTRY_IN_USE', detail: 'CTT Expresso' }]);
+    expect((await service.getStoreSettings()).shippingCountries).toEqual(C('PT', 'ES'));
   });
 
   describe('currency', () => {
@@ -789,10 +837,12 @@ describe('EcommerceSettingsService — manual shipping methods', () => {
 
   const PT = [{ upTo: null, price: 350 }];
   const ES = [{ upTo: 1, price: 600 }, { upTo: null, price: 900 }];
-  /** Markets PT and ES. */
+  /** A country's base-only rates, as stored. */
+  const B = (brackets: unknown) => ({ base: brackets, zones: {} });
+  /** Shipping countries PT and ES. */
   const withMarkets = async () => {
     const ctx = makeStrapi();
-    await ctx.service.updateStoreSettings({ markets: ['PT', 'ES'] });
+    await ctx.service.updateStoreSettings({ shippingCountries: C('PT', 'ES') });
     return ctx;
   };
 
@@ -845,20 +895,20 @@ describe('EcommerceSettingsService — manual shipping methods', () => {
 
   it('applies the default tax; no price or countries', async () => {
     const { service } = makeStrapi();
-    const m = await service.createManualMethod({ name: { en: 'X' }, rates: { PT } });
-    expect(m).toMatchObject({ tax: 23, rates: { PT }, active: true });
+    const m = await service.createManualMethod({ name: { en: 'X' }, rates: { PT } } as any);
+    expect(m).toMatchObject({ tax: 23, rates: { PT: B(PT) }, active: true });
     expect(m).not.toHaveProperty('price');
     expect(m).not.toHaveProperty('countries');
   });
 
-  it('stores weight brackets per market', async () => {
+  it('stores weight brackets per country (a bare list is the base)', async () => {
     const { service, tables } = await withMarkets();
-    const m = await service.createManualMethod({ name: { en: 'Mail', pt: 'Correio' }, rates: { PT, ES }, tax: 23 });
-    expect(m.rates).toEqual({ PT, ES });
-    expect(tables[UIDS.manualShippingMethod][0].rates).toEqual({ PT, ES });
+    const m = await service.createManualMethod({ name: { en: 'Mail', pt: 'Correio' }, rates: { PT, ES }, tax: 23 } as any);
+    expect(m.rates).toEqual({ PT: B(PT), ES: B(ES) });
+    expect(tables[UIDS.manualShippingMethod][0].rates).toEqual({ PT: B(PT), ES: B(ES) });
   });
 
-  it('a method needs at least one market', async () => {
+  it('a method needs at least one country', async () => {
     const { service, tables } = makeStrapi();
     for (const rates of [{}, undefined, null]) {
       const err: any = await service.createManualMethod({ name: { en: 'X' }, rates } as any).catch((e) => e);
@@ -867,13 +917,13 @@ describe('EcommerceSettingsService — manual shipping methods', () => {
     expect(tables[UIDS.manualShippingMethod]).toHaveLength(0);
   });
 
-  it('validates the rates against the store markets', async () => {
+  it('validates the rates against the shipping countries', async () => {
     const { service, tables } = makeStrapi();
     const issues = async (rates: unknown) =>
       ((await service.createManualMethod(method({ rates })).catch((e) => e)) as any).errors;
     expect(await issues({ ES: PT })).toEqual([{ path: 'rates.ES', code: 'invalid_country' }]);
-    expect(await issues({ PT: [{ upTo: null, price: -1 }] })).toEqual([{ path: 'rates.PT.0.price', code: 'out_of_range' }]);
-    expect(await issues({ PT: [] })).toEqual([{ path: 'rates.PT', code: 'required' }]);
+    expect(await issues({ PT: [{ upTo: null, price: -1 }] })).toEqual([{ path: 'rates.PT.base.0.price', code: 'out_of_range' }]);
+    expect(await issues({ PT: [] })).toEqual([{ path: 'rates.PT.base', code: 'required' }]);
     expect(await issues([])).toEqual([{ path: 'rates', code: 'invalid_number' }]);
     expect(await issues('x')).toEqual([{ path: 'rates', code: 'invalid_number' }]);
     expect(tables[UIDS.manualShippingMethod]).toHaveLength(0);
@@ -882,16 +932,19 @@ describe('EcommerceSettingsService — manual shipping methods', () => {
   it('a partial update keeps the stored rates; sent rates replace them', async () => {
     const { service } = await withMarkets();
     const m = await service.createManualMethod(method({ rates: { PT, ES } }));
-    expect((await service.updateManualMethod(m.id, { tax: 6 })).rates).toEqual({ PT, ES });
-    expect((await service.updateManualMethod(m.id, { rates: { ES } })).rates).toEqual({ ES });
+    expect((await service.updateManualMethod(m.id, { tax: 6 })).rates).toEqual({ PT: B(PT), ES: B(ES) });
+    expect((await service.updateManualMethod(m.id, { rates: { ES } } as any)).rates).toEqual({ ES: B(ES) });
   });
 
-  it('a stored price of a country no longer a market is dropped and does not block updates', async () => {
+  it('a stored rate of a country or zone no longer configured is dropped and does not block updates', async () => {
     const { service, tables } = makeStrapi();
     const m = await service.createManualMethod(method({ rates: { PT } }));
-    tables[UIDS.manualShippingMethod][0].rates = { PT, FR: PT };
-    expect((await service.updateManualMethod(m.id, { tax: 6 })).rates).toEqual({ PT });
-    expect(tables[UIDS.manualShippingMethod][0].rates).toEqual({ PT });
+    tables[UIDS.manualShippingMethod][0].rates = {
+      PT: { base: PT, zones: { 'PT-MADEIRA': { mode: 'OFF' } } },
+      FR: B(PT),
+    };
+    expect((await service.updateManualMethod(m.id, { tax: 6 })).rates).toEqual({ PT: B(PT) });
+    expect(tables[UIDS.manualShippingMethod][0].rates).toEqual({ PT: B(PT) });
   });
 
   it('validates name in the default locale and tax', async () => {

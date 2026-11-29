@@ -38,7 +38,7 @@ describe('provider registry', () => {
     ]);
     expect(f('ctt-expresso')).toEqual([
       'clientId:string:*', 'contractNumber:string:*', 'username:string:*', 'password:secret:*',
-      'markets:markets:*',
+      'countries:countries:*',
     ]);
     expect(f('resend')).toEqual(['apiKey:secret:*', 'fromEmail:string:*', 'fromName:string:']);
     expect(getProviderDefinition('moloni')!.fields.find((x) => x.key === 'shippingReference')!.default).toBe('PORTES');
@@ -131,29 +131,26 @@ describe('validateProviderInput', () => {
       'config.clientId', 'secrets.clientSecret', 'config.username', 'secrets.password', 'config.companyId',
     ]);
   });
-  it('validates markets fields: an empty list is empty, items are country codes', () => {
+  it('validates countries fields: an empty list is empty, items are ISO countries', () => {
     const def = {
       id: 'z', category: 'carrier' as const, name: 'Z', exclusive: false,
-      fields: [{ key: 'markets', type: 'markets' as const, required: true, label: 'x' }],
+      fields: [{ key: 'countries', type: 'countries' as const, required: true, label: 'x' }],
     };
-    const run = (markets: unknown) => validateProviderInput(def, { config: { markets } }, () => false);
-    expect(run([])).toEqual([{ path: 'config.markets', code: 'required' }]);
-    expect(run(undefined)).toEqual([{ path: 'config.markets', code: 'required' }]);
-    for (const bad of [[1], ['pt'], ['PRT'], 'PT', [null]]) {
-      expect(run(bad)).toEqual([{ path: 'config.markets', code: 'invalid_country' }]);
+    const run = (countries: unknown) => validateProviderInput(def, { config: { countries } }, () => false);
+    expect(run([])).toEqual([{ path: 'config.countries', code: 'required' }]);
+    expect(run(undefined)).toEqual([{ path: 'config.countries', code: 'required' }]);
+    for (const bad of [[1], ['pt'], ['PRT'], 'PT', [null], ['PT-ISL'], ['XX']]) {
+      expect(run(bad)).toEqual([{ path: 'config.countries', code: 'invalid_country' }]);
     }
     expect(run(['PT', 'ES'])).toEqual([]);
-    expect(run(['PT', 'PT-ISL'])).toEqual([]);
-    expect(run(['XX-ISL'])).toEqual([{ path: 'config.markets', code: 'invalid_country' }]);
     const optional = { ...def, fields: [{ ...def.fields[0], required: false }] };
-    expect(validateProviderInput(optional, { config: { markets: [] } }, () => false)).toEqual([]);
+    expect(validateProviderInput(optional, { config: { countries: [] } }, () => false)).toEqual([]);
   });
-
-  it('the ctt-expresso definition has a required markets field and no zones field', () => {
+  it('the ctt-expresso definition has a required countries field and no zones field', () => {
     const fields = getProviderDefinition('ctt-expresso')!.fields;
-    expect(fields.find((f) => f.key === 'markets')).toEqual({
-      key: 'markets', type: 'markets', required: true, default: [],
-      label: 'ecommerce.settings.providers.ctt-expresso.fields.markets',
+    expect(fields.find((f) => f.key === 'countries')).toEqual({
+      key: 'countries', type: 'countries', required: true, default: [],
+      label: 'ecommerce.settings.providers.ctt-expresso.fields.countries',
     });
     expect(fields.some((f) => (f.type as string) === 'zones')).toBe(false);
   });

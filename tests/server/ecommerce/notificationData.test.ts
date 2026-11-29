@@ -10,6 +10,7 @@ import { getVariableCatalog } from '../../../server/src/services/modules/ecommer
 import { renderTemplate } from '../../../server/src/services/modules/ecommerce/email/templateEngine';
 import { DEFAULT_TEMPLATES } from '../../../server/src/services/modules/ecommerce/email/defaults';
 import type { DomainEvent } from '../../../server/src/services/modules/ecommerce/events';
+import { toShippingCountries } from './helpers/shippingCountries';
 
 const spaces = (s: string) => s.replace(/[  ]/g, ' ');
 
@@ -19,7 +20,7 @@ const store: any = {
   brandColor: '#111111',
   storefrontUrl: 'https://shop.example',
   timezone: 'Europe/Lisbon',
-  markets: ['PT'],
+  shippingCountries: toShippingCountries(['PT']),
   supportEmail: 'help@shop.example',
 };
 

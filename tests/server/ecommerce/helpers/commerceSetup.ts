@@ -25,6 +25,7 @@ import EcommerceCollectionService from '../../../../server/src/services/modules/
 import { createEventBus } from '../../../../server/src/services/modules/ecommerce/events';
 import EcommerceCustomerEventService from '../../../../server/src/services/modules/ecommerce/customerEvents';
 import { createFakeDb, type FakeRelations } from './fakeDb';
+import { toShippingCountries } from './shippingCountries';
 
 const P = 'plugin::littlebox-strapi-suite.ltb-st-module-ecommerce-';
 export const UIDS = {
@@ -232,7 +233,7 @@ export function setupCommerce(
   };
   services.EcommerceSettingsService = {
     getStoreSettings: async () => ({
-      markets: ['PT'],
+      shippingCountries: toShippingCountries(['PT']),
       timezone: 'Europe/Lisbon',
       storefrontUrl: 'https://shop.example/',
       checkoutSessionTtlHours: opts.checkoutSessionTtlHours ?? 168,

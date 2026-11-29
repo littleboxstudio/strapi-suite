@@ -2,7 +2,7 @@ import type { Address } from './orders';
 import { EcommerceValidationError } from '../errors';
 import { MAX_PICKUP_POINT_ID_LENGTH } from './storefront/limits';
 import { STORE_ID_RE, STORE_PICKUP_ID, STORE_PICKUP_SERVICE_ID } from './storePickup';
-import { marketOf } from './markets';
+import { shippingDestination, type ShippingCountry, type ShippingDestination } from './shippingCountries';
 import { readShippingLines } from './shippingLines';
 
 /** A pickup point as the pickup service returns it (spec 5.1); `openingHours` is not stored. */
@@ -135,12 +135,12 @@ export const nextPickupPoint = (order: any): OrderPickupPoint | null => {
 export const isStorePointId = (id: unknown): boolean => typeof id === 'string' && STORE_ID_RE.test(id);
 
 /**
- * The market of the customer's own address. Store pickup is quoted, validated and swapped in this
- * market (store pickup spec 5), never in the market of a DPD point or store the order points to.
+ * The customer's own address as shipping sees it (country, effective zone). Store pickup is quoted,
+ * validated and swapped for it (store pickup spec 5), never for a DPD point or store the order points to.
  */
-export const customerMarketOf = (order: unknown, storeMarkets: readonly string[]): string => {
+export const customerDestinationOf = (order: unknown, countries: readonly ShippingCountry[]): ShippingDestination => {
   const a = customerAddressOf(order);
-  return marketOf(String(a?.country ?? '').toUpperCase(), a?.postalCode, storeMarkets);
+  return shippingDestination(countries, String(a?.country ?? '').toUpperCase(), a?.postalCode);
 };
 
 /** The point as the order history shows it. */

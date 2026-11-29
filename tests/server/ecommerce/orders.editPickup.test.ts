@@ -5,6 +5,7 @@ import {
   EcommerceCarrierError,
   EcommerceValidationError,
 } from '../../../server/src/services/modules/ecommerce/errors';
+import { toShippingCountries } from './helpers/shippingCountries';
 
 /** The customer's own address (Porto). */
 const customerAddress = {
@@ -76,6 +77,7 @@ const setup = () => {
     failures: [],
   }));
   c.services.EcommerceShippingService.servedCountries = vi.fn(async () => ['PT']);
+  c.services.EcommerceShippingService.servesDestination = vi.fn(async (_p: string, _s: string, country: string) => country === 'PT');
   const create = (over: Record<string, unknown> = {}) =>
     c.orders.create(
       {
@@ -341,7 +343,7 @@ const storeSetup = () => {
   const t = setup();
   const settings = t.c.services.EcommerceSettingsService;
   const getStoreSettings = settings.getStoreSettings;
-  settings.getStoreSettings = async () => ({ ...(await getStoreSettings()), markets: ['PT', 'PT-ISL'] });
+  settings.getStoreSettings = async () => ({ ...(await getStoreSettings()), shippingCountries: toShippingCountries(['PT', 'PT-ISL']) });
   const findStore = vi.fn(async (market: string, id: string) => STORES[market]?.find((s) => s.id === id) ?? null);
   settings.findStore = findStore;
   const storeOption = { ...STORE, name: 'Store pickup', price: 0, tax: 23, requiresPickupPoint: true };

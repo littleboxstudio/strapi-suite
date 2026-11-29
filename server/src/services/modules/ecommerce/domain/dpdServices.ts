@@ -1,9 +1,10 @@
-import { MarketRates, normalizeMarketRates, readMarketRates } from './shippingRates';
+import { hasAnyRate, normalizeShippingRates, readShippingRates, type ShippingRates } from './shippingRates';
+import type { ShippingCountry } from './shippingCountries';
 
 /**
  * DPD Portugal services (spec 3.2): each one has its own customer-facing name, VAT rate and rate
- * table (weight brackets per store market, as manual methods). They live in the `dpd-portugal`
- * integration config under `services`; a market with no table has no such service.
+ * table (rates per shipping country and zone, as manual methods). They live in the `dpd-portugal`
+ * integration config under `services`; a country with no rates has no such service.
  */
 export type DpdServiceId = 'EXPRESS' | 'PICKUP';
 
@@ -11,7 +12,7 @@ export type DpdService = {
   active: boolean;
   name: Record<string, string>;
   tax: number;
-  rates: MarketRates;
+  rates: ShippingRates;
 };
 
 export type DpdServices = Record<DpdServiceId, DpdService>;
@@ -25,13 +26,12 @@ export const DPD_SERVICE_DEFAULTS: DpdServices = {
   PICKUP: { active: false, name: { en: 'DPD Pickup', pt: 'DPD Pickup' }, tax: 23, rates: {} },
 };
 
-/** The markets DPD Pickup serves (spec 3.2): mainland Portugal and the islands. */
-export const DPD_PICKUP_MARKETS: readonly string[] = ['PT', 'PT-ISL'];
+/** The countries DPD Pickup serves (spec 3.2): Portugal (mainland and islands). */
+export const DPD_PICKUP_COUNTRIES: readonly string[] = ['PT'];
 
-/** The store markets a service may have rates for: PICKUP only PT and PT-ISL. */
-export function dpdServiceMarkets(id: DpdServiceId, markets: Iterable<string>): Set<string> {
-  const all = [...markets];
-  return new Set(id === 'PICKUP' ? all.filter((m) => DPD_PICKUP_MARKETS.includes(m)) : all);
+/** The shipping countries a service may have rates for: PICKUP only Portugal. */
+export function dpdServiceCountries(id: DpdServiceId, countries: readonly ShippingCountry[]): ShippingCountry[] {
+  return id === 'PICKUP' ? countries.filter((c) => DPD_PICKUP_COUNTRIES.includes(c.country)) : [...countries];
 }
 
 const isRecord = (v: unknown): v is Record<string, unknown> =>
@@ -58,12 +58,12 @@ const readNames = (value: unknown, id: DpdServiceId): Record<string, string> => 
 
 /**
  * Validates the services sent by the admin. A missing service keeps its defaults; rate errors use
- * the manual-method codes under `services.<ID>.rates.<market>` (PICKUP: only PT and PT-ISL).
+ * the manual-method codes under `services.<ID>.rates.<country>…` (PICKUP: only Portugal).
  * Only `active: true` activates a service.
  */
 export function normalizeDpdServices(
   input: unknown,
-  markets: ReadonlySet<string>,
+  countries: readonly ShippingCountry[],
   errors: FieldError[]
 ): DpdServices {
   const result = { EXPRESS: defaults('EXPRESS'), PICKUP: defaults('PICKUP') };
@@ -85,7 +85,7 @@ export function normalizeDpdServices(
     else if (tax < 0 || tax > 100) errors.push({ path: `${at}.tax`, code: 'out_of_range' });
 
     const rateErrors: FieldError[] = [];
-    const rates = normalizeMarketRates(raw.rates, dpdServiceMarkets(id, markets), rateErrors);
+    const rates = normalizeShippingRates(raw.rates, dpdServiceCountries(id, countries), rateErrors);
     errors.push(...rateErrors.map((e) => ({ ...e, path: `${at}.${e.path}` })));
 
     result[id] = {
@@ -100,7 +100,7 @@ export function normalizeDpdServices(
 
 /**
  * Lenient reader for the stored config: invalid parts fall back to the defaults; PICKUP keeps
- * only its PT and PT-ISL rates.
+ * only its Portugal rates (old `PT-ISL` rates become the island zones).
  */
 export function readDpdServices(stored: unknown): DpdServices {
   const result = { EXPRESS: defaults('EXPRESS'), PICKUP: defaults('PICKUP') };
@@ -109,8 +109,8 @@ export function readDpdServices(stored: unknown): DpdServices {
     const raw = stored[id];
     if (!isRecord(raw)) continue;
     const tax = typeof raw.tax === 'number' && Number.isFinite(raw.tax) ? raw.tax : DPD_SERVICE_DEFAULTS[id].tax;
-    const allowed = (m: string) => id !== 'PICKUP' || DPD_PICKUP_MARKETS.includes(m);
-    const rates = Object.fromEntries(Object.entries(readMarketRates(raw.rates)).filter(([m]) => allowed(m)));
+    const allowed = (c: string) => id !== 'PICKUP' || DPD_PICKUP_COUNTRIES.includes(c);
+    const rates = Object.fromEntries(Object.entries(readShippingRates(raw.rates)).filter(([c]) => allowed(c)));
     result[id] = { active: raw.active === true, name: readNames(raw.name, id), tax, rates };
   }
   return result;
@@ -137,16 +137,9 @@ export function dpdActivationIssues(
   return issues;
 }
 
-/** Markets with a rate table in some active service, limited to (and in the order of) the store markets. */
-export function dpdServedMarkets(services: DpdServices, storeMarkets: readonly string[]): string[] {
-  const served = new Set<string>();
-  for (const id of DPD_SERVICE_IDS) {
-    if (services[id].active) Object.keys(services[id].rates).forEach((m) => served.add(m));
-  }
-  return storeMarkets.filter((m) => served.has(m));
-}
-
-/** Every market any service (active or not) has a rate table for. */
-export function dpdRateMarkets(services: DpdServices): Set<string> {
-  return new Set(DPD_SERVICE_IDS.flatMap((id) => Object.keys(services[id].rates)));
+/** Active shipping countries some active service may serve (a base or a specific zone rate), in their order. */
+export function dpdServedCountries(services: DpdServices, countries: readonly ShippingCountry[]): string[] {
+  return countries
+    .filter((c) => c.active && DPD_SERVICE_IDS.some((id) => services[id].active && hasAnyRate(services[id].rates, c.country)))
+    .map((c) => c.country);
 }

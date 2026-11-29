@@ -95,7 +95,7 @@ a 1-hour grace; nothing ever cancels an order.
 | GET | `/categories/:slug?locale=` | | `catalog` | `PublicCategoryDetail` |
 | GET | `/collections?page=&pageSize=&locale=` | | `catalog` | `{ results: PublicCollection[], pagination }` |
 | GET | `/collections/:slug?locale=` | | `catalog` | `PublicCollection` |
-| GET | `/markets?locale=` | | `catalog` | `{ countries: { code, name, shipping }[], markets: { code, country, shipping }[], currency }`: the store markets (`PT-ISL` has `country: "PT"`) and address countries named in the locale; `shipping` = an active method serves it; `currency` = the store currency (ISO 4217) |
+| GET | `/shipping/countries?locale=` | | `catalog` | `{ countries: { code, name, shipping }[], currency }`: the active shipping countries named in the locale (empty → default) and sorted by name; `shipping` = an active method may serve the country; `currency` = the store currency (ISO 4217). Zones never appear |
 | POST | `/checkout/session` | optional | `session.create` | `201 { token, expiresAt }` or `200 { token: null, expiresAt, reused: true }` |
 | GET | `/cart` | S | `cart.quote` | the stored cart |
 | POST | `/cart/quote` | S | `cart.quote` | cart (0–100 lines; empty → empty quote) → `PublicQuote` |
@@ -123,26 +123,28 @@ ids, see *Gifts* below); `email` ≤ 254; store-credit `code` ≤ 64;
 `country` is `^[A-Z]{2}$`; `postalCode` ≤ 20; `notes` ≤ 1000; `locale` must be a configured
 locale (empty → default); `:publicId` is a UUID. **Unknown fields are ignored**: prices,
 discounts, statuses, stock or `emailVerified` sent by the BFF never reach the services. Money is
-integer cents (EUR), VAT included.
+integer cents in the store currency, VAT included.
 
-Shipping destinations: the store sells to its **markets** (Settings → General). A manual shipping
-method chooses the markets it serves and has weight brackets per market; a carrier (e.g. CTT)
-chooses the markets it serves and its price comes from the carrier API. The order weight is the
-sum of each variant's weight times its quantity; a method is offered only when that weight does
-not exceed the upper limit of its last bracket for the destination country (a last bracket with no
-limit always covers it).
+Shipping destinations: the store ships to its **shipping countries** (Settings → Shipping →
+Shipping zones), each optionally split into catalog **zones** (e.g. Madeira and the Azores of
+Portugal). A manual method, a DPD service or store pickup prices each country with a base rate
+(weight brackets) and, per configured zone, inherits it, uses a specific rate or is unavailable; a
+carrier (e.g. CTT) lists the countries it serves. The order weight is the sum of each variant's
+weight times its quantity; a method is offered only when that weight does not exceed the upper limit
+of its last bracket for the rate that applies (a last bracket with no limit always covers it).
 
-- A country outside the markets: `POST /cart/quote` with a `shippingMethod` →
+- A country that is not an active shipping country: `POST /cart/quote` with a `shippingMethod` →
   `400` with `invalid_country` on `shipping.country`; `POST /orders` → `400` with
   `invalid_country` on `shippingAddress.country`. A `destination` alone (no method yet) is not an
   error: `shippingOptions` is `[]`.
-- `PT-ISL` (Portugal - Ilhas: Azores and Madeira, postal codes `9…`) is a market, never an address
-  country: addresses, `destination.country` and `shippingAddress.country` stay `PT`. The server
-  derives the market from the postal code, so send `destination.postalCode` for `PT` quotes.
-- A country in the markets that no shipping method serves, or whose methods cannot take the cart
-  weight (above the last bracket): `shippingOptions: []` (the store does not ship there). Not an
-  error; a quote or an order with a method that does not serve that destination fails with
-  `400 SHIPPING_UNAVAILABLE` on `shipping`.
+- Zones are never sent nor shown: the customer picks a country and types the address. The server
+  finds the zone from the postal code. When some method depends on the zone and the postal code is
+  missing or not valid for the country, those methods are left out and the quote's `shippingHint`
+  is `POSTAL_CODE_REQUIRED` or `POSTAL_CODE_INVALID` (else `null`): ask for the postal code.
+- A shipping country that no method serves, or whose methods cannot take the cart weight (above the
+  last bracket): `shippingOptions: []` (the store does not ship there). Not an error; a quote or an
+  order with a method that does not serve that destination fails with `400 SHIPPING_UNAVAILABLE` on
+  `shipping`.
 
 Public answers never carry internal ids of orders, customers or payments (an order is its
 `publicId`), internal promotion names, the code of an automatic promotion, snapshots, stock
@@ -213,14 +215,14 @@ Answers are cached in memory per postal code for 10 minutes.
 | Status | `details.code` | When |
 |---|---|---|
 | 400 | `INVALID_POSTAL_CODE` | `postalCode` missing, or neither `NNNN-NNN` nor `NNNNNNN` |
-| 400 | `PICKUP_NOT_AVAILABLE` | DPD Portugal or its Pickup service is inactive, the country is not `PT`, or the postal code's market (`PT`, or `PT-ISL` for a `9…` code when the store sells there) has no Pickup rate table |
+| 400 | `PICKUP_NOT_AVAILABLE` | DPD Portugal or its Pickup service is inactive, the country is not `PT`, or the Pickup service has no rate for the postal code (Portugal's base, or its zone's) |
 | 502 | `PICKUP_SEARCH_FAILED` | DPD failed or did not answer in time: retry |
 
 Shipping options (`shippingOptions`, `selectedShipping`) carry `requiresPickupPoint: true` only
 for DPD Pickup and Store pickup; the field is absent on every other option.
 
 Store pickup options (`providerId: "store-pickup"`, `serviceId: "STORE"`) also carry
-`pickupPoints`: the shop's stores for the address's market, each
+`pickupPoints`: the shop's stores in the address's country and zone, each
 `{ id, name, address, address2, postalCode, city, country }` (up to 100, no opening hours). The
 rule for the storefront: if the option has `pickupPoints`, show that list; otherwise search
 `/shipping/pickup-points` (DPD). The field is absent on every other option.
@@ -241,9 +243,8 @@ The order then stores:
 
 - **delivery address** = the point: `company` = point name, `line1`/`line2`/`postalCode`/`city`/
   `country` of the point, with `firstName`, `lastName` and `phone` of the sent `shippingAddress`
-  (DPD uses them to notify the customer). The shipping price is that of the point's market
-  (`PT`, or `PT-ISL` for a `9…` point when the store sells there): quote with the point's postal
-  code as `destination` so `expectedTotal` matches;
+  (DPD uses them to notify the customer). The shipping price is that of the point's zone (from its
+  postal code): quote with the point's postal code as `destination` so `expectedTotal` matches;
 - **billing address** = the sent `billingAddress`, or else the sent `shippingAddress` (the
   customer's, never the point's).
 

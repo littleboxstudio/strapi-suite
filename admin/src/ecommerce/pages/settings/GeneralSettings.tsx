@@ -18,7 +18,6 @@ import {
 import { WarningCircle } from '@strapi/icons';
 import ConfirmModal from '../../../components/ConfirmModal';
 import { StoreLogoField } from '../../components/settings/StoreLogoField';
-import { MarketsTable } from '../../components/settings/MarketsTable';
 import { ModuleStatusSection } from '../../components/settings/ModuleStatusSection';
 import { HeaderActions } from '../../components/HeaderActions';
 import { NOTICE_BACKGROUND, NOTICE_TEXT } from '../../components/orders/NoticeBar';
@@ -34,8 +33,6 @@ import {
   currencyOptions,
   extractErrorCode,
   isValidHexColor,
-  marketInUseNames,
-  marketOptions,
   storeFormFromSettings,
   timezoneOptions,
   validateStoreForm,
@@ -50,12 +47,12 @@ import type {
 
 type TextField = Exclude<
   keyof StoreForm,
-  'markets' | 'timezone' | 'customerAccountsMode' | 'checkoutSessionTtlHours' | 'currency'
+  'timezone' | 'customerAccountsMode' | 'checkoutSessionTtlHours' | 'currency'
 >;
 
 const ACCOUNT_MODES: CustomerAccountsMode[] = ['GUEST_ONLY', 'REGISTERED_ONLY', 'BOTH'];
 
-/** First error code per field (`markets.2` → `markets`). */
+/** First error code per field (`storeName.x` → `storeName`). */
 type ErrorMap = Partial<Record<string, string>>;
 
 const toErrorMap = (errors: SettingsFieldError[]): ErrorMap => {
@@ -132,8 +129,6 @@ const GeneralSettings = ({ readOnly }: { readOnly: boolean }) => {
   const [loadError, setLoadError] = useState(false);
   const [saving, setSaving] = useState(false);
   const [logo, setLogo] = useState<StoreSettings['logo']>(null);
-  /** Shipping methods and carriers named by a `MARKET_IN_USE` error, shown in the Markets field. */
-  const [marketUsers, setMarketUsers] = useState<string[]>([]);
   /** The saved currency: changing it asks first (amounts are never converted). */
   const [savedCurrency, setSavedCurrency] = useState<string | null>(null);
   const [confirmCurrency, setConfirmCurrency] = useState(false);
@@ -142,8 +137,6 @@ const GeneralSettings = ({ readOnly }: { readOnly: boolean }) => {
   const [moloniActive, setMoloniActive] = useState(false);
   const storeCurrency = useStoreCurrency();
 
-  const islandsName = t('ecommerce.settings.markets.names.PT-ISL');
-  const countries = useMemo(() => marketOptions(locale, islandsName), [locale, islandsName]);
   const timezones = useMemo(() => timezoneOptions(form?.timezone ?? ''), [form?.timezone]);
   const currencies = useMemo(() => currencyOptions(locale), [locale]);
 
@@ -198,12 +191,11 @@ const GeneralSettings = ({ readOnly }: { readOnly: boolean }) => {
 
   const errorText = (field: string) =>
     errors[field]
-      ? t(`ecommerce.settings.errors.${errors[field]}`, { methods: marketUsers.join(', ') })
+      ? t(`ecommerce.settings.errors.${errors[field]}`)
       : undefined;
 
   const showErrors = (list: SettingsFieldError[]) => {
     setErrors(toErrorMap(list));
-    setMarketUsers(marketInUseNames(list));
     setLocks(currencyLocks(list));
     toggleNotification({ type: 'warning', message: t('ecommerce.settings.errors.fix') });
   };
@@ -455,20 +447,6 @@ const GeneralSettings = ({ readOnly }: { readOnly: boolean }) => {
           )}
 
         </Flex>
-      </Section>
-
-      <Section title={t('ecommerce.settings.markets.title')}>
-        <Grid.Root gap={5}>
-          <Grid.Item col={12} direction="column" alignItems="stretch">
-            <MarketsTable
-              value={form.markets}
-              countries={countries}
-              readOnly={readOnly}
-              error={errorText('markets')}
-              onChange={(markets) => update('markets', markets)}
-            />
-          </Grid.Item>
-        </Grid.Root>
       </Section>
 
       <ConfirmModal

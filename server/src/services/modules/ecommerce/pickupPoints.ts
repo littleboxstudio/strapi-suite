@@ -1,7 +1,8 @@
 import type { Core } from '@strapi/strapi';
 import { PLUGIN_ID } from '../../../config';
 import { readDpdServices } from './domain/dpdServices';
-import { marketOf } from './domain/markets';
+import { shippingDestination } from './domain/shippingCountries';
+import { selectRate } from './domain/shippingRates';
 import { EcommerceCarrierError, EcommerceValidationError } from './errors';
 import { searchPudo } from './providers/carriers/dpd/pickupClient';
 import type { PickupPoint } from './providers/carriers/dpd/payload';
@@ -56,7 +57,7 @@ type Settings = {
 /**
  * DPD pickup points (spec 5.1): searched by postal code for the storefront and the admin, and
  * confirmed at checkout (`findPoint`). Available only with the `dpd-portugal` integration active,
- * its PICKUP service active, and a PICKUP rate table for the address's market (a store market).
+ * its PICKUP service active, and a PICKUP rate for the address (Portugal's, or its zone's).
  */
 const EcommercePickupPointService = ({ strapi }: { strapi: Core.Strapi }) => {
   const settings = (): Settings => strapi.plugin(PLUGIN_ID).service('EcommerceSettingsService');
@@ -68,11 +69,9 @@ const EcommercePickupPointService = ({ strapi }: { strapi: Core.Strapi }) => {
     const notAvailable = invalid('postalCode', 'PICKUP_NOT_AVAILABLE');
     if (!runtime || !runtime.active) throw notAvailable;
     const pickup = readDpdServices(runtime.config.services).PICKUP;
-    const storeMarkets = store.markets ?? [];
-    const market = marketOf('PT', postalCode, storeMarkets);
-    if (!pickup.active || !storeMarkets.includes(market) || !Array.isArray(pickup.rates[market])) {
-      throw notAvailable;
-    }
+    // PICKUP must have a rate for the address (its zone's, or Portugal's base): weight decides later.
+    const destination = shippingDestination(store.shippingCountries ?? [], 'PT', postalCode);
+    if (!pickup.active || !selectRate(pickup.rates, destination, 0).ok) throw notAvailable;
     const key = runtime.secrets.pickupKey;
     if (typeof key !== 'string' || key.trim() === '') throw notAvailable;
     const endpoint = runtime.config.pickupEndpoint;

@@ -291,7 +291,7 @@ const EcommerceStorefrontCheckoutService = ({ strapi }: { strapi: Core.Strapi })
     quoteForLines(
       input: Record<string, unknown>,
       options?: { fromQuote?: boolean }
-    ): Promise<{ options: ShippingOption[] }>;
+    ): Promise<{ options: ShippingOption[]; hint?: 'POSTAL_CODE_REQUIRED' | 'POSTAL_CODE_INVALID' | null }>;
     create(
       input: Record<string, unknown>,
       ctx: { actor: string; source: 'storefront'; checkoutSessionId?: number }
@@ -359,6 +359,7 @@ const EcommerceStorefrontCheckoutService = ({ strapi }: { strapi: Core.Strapi })
         defaultLocale,
         enteredCodes: [],
         shippingOptions: null,
+        shippingHint: null,
         currency,
       });
     }
@@ -374,24 +375,24 @@ const EcommerceStorefrontCheckoutService = ({ strapi }: { strapi: Core.Strapi })
     });
     // Options priced on the quote's parcel (its automatic gifts weigh) and subtotal, as `create`
     // prices the chosen one: a listed price is the one the order is charged.
-    const shippingOptions = destination
-      ? (
-          await orders().quoteForLines(
-            {
-              country: destination.country,
-              postalCode: destination.postalCode,
-              locale,
-              ...shippingInputOfQuote(quote),
-            },
-            { fromQuote: true }
-          )
-        ).options.map(toPublicShippingOption)
+    const shippingQuote = destination
+      ? await orders().quoteForLines(
+          {
+            country: destination.country,
+            postalCode: destination.postalCode,
+            locale,
+            ...shippingInputOfQuote(quote),
+          },
+          { fromQuote: true }
+        )
       : null;
+    const shippingOptions = shippingQuote ? shippingQuote.options.map(toPublicShippingOption) : null;
     return toPublicQuote(quote, {
       locale,
       defaultLocale,
       enteredCodes: cart.promotionCodes,
       shippingOptions,
+      shippingHint: shippingQuote?.hint ?? null,
       currency,
     });
   };

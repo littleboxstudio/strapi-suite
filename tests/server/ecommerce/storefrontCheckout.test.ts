@@ -251,6 +251,19 @@ describe('EcommerceStorefrontCheckoutService', () => {
       );
     });
 
+    it('shippingHint: a zone-dependent method needs the postal code (never a zone)', async () => {
+      const t = setup();
+      const { s } = await t.open();
+      const quote = t.c.services.EcommerceShippingService.quote;
+      quote.mockResolvedValueOnce({ options: [], failures: [], hint: 'POSTAL_CODE_REQUIRED' });
+      const missing = await t.checkout.quote(asGuest(s), t.cart({ destination: { country: 'PT' } }));
+      expect(missing.shippingHint).toBe('POSTAL_CODE_REQUIRED');
+      const full = await t.checkout.quote(asGuest(s), t.cart({ destination: { country: 'PT', postalCode: '1000-001' } }));
+      expect(full.shippingHint).toBeNull();
+      const none = await t.checkout.quote(asGuest(s), t.cart());
+      expect(none.shippingHint).toBeNull();
+    });
+
     it('public option carries pickupPoints', async () => {
       const t = setup();
       const { s } = await t.open();

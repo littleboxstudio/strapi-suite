@@ -29,12 +29,24 @@ import {
   ValidationIssue,
 } from './errors';
 import type { AuditEntry } from './audit';
-import { MarketRates, normalizeMarketRates, readMarketRates } from './domain/shippingRates';
-import { isMarketCode } from './domain/markets';
 import {
+  normalizeShippingRates,
+  pruneShippingRates,
+  ratesUseCountry,
+  ratesUseZone,
+  readShippingRates,
+  type ShippingRates,
+} from './domain/shippingRates';
+import {
+  DEFAULT_SHIPPING_COUNTRIES,
+  normalizeShippingCountries,
+  readShippingCountries,
+  type ShippingCountry,
+} from './domain/shippingCountries';
+import {
+  DPD_SERVICE_IDS,
   DpdServices,
   dpdActivationIssues,
-  dpdRateMarkets,
   normalizeDpdServices,
   readDpdServices,
 } from './domain/dpdServices';
@@ -46,9 +58,8 @@ import {
   normalizeStorePickup,
   readStorePickup,
   storePickupActivationIssues,
-  storePickupMarkets,
-  storePickupServedMarkets,
-  servedStores,
+  storePickupServedCountries,
+  storesFor,
 } from './domain/storePickup';
 import type { StoreLogoFile } from './images';
 import { DEFAULT_CURRENCY, isSupportedCurrency } from './domain/currency';
@@ -89,8 +100,8 @@ export type StoreSettings = {
   brandColor: string;
   storefrontUrl: string | null;
   timezone: string;
-  /** Countries where the store sells; shipping methods and carriers choose among them. */
-  markets: string[];
+  /** Where the store ships, with the catalog zones chosen per country (shipping zones design). */
+  shippingCountries: ShippingCountry[];
   supportEmail: string | null;
   storefrontApiTokenId: number | null;
   checkoutSessionTtlHours: number;
@@ -109,7 +120,7 @@ export const STORE_SETTINGS_DEFAULTS: StoreSettings = {
   brandColor: '#4945ff',
   storefrontUrl: null,
   timezone: 'Europe/Lisbon',
-  markets: ['PT'],
+  shippingCountries: DEFAULT_SHIPPING_COUNTRIES,
   supportEmail: null,
   storefrontApiTokenId: null,
   checkoutSessionTtlHours: 168,
@@ -169,8 +180,8 @@ const tokenBaseName = (now: Date) =>
 export type ManualMethod = {
   id: number;
   name: Record<string, string>;
-  /** Weight brackets (prices in cents, VAT included) per country; a country without a key has no service. */
-  rates: MarketRates;
+  /** Rates per shipping country and zone (cents, VAT included); a country without a key has no service. */
+  rates: ShippingRates;
   tax: number;
   active: boolean;
   position: number;
@@ -220,18 +231,6 @@ const isMaskShaped = (v: string) => maskSecret(v) === v || /^.{0,3}\*{8}.{0,4}$/
 
 export const isEmail = (v: string) => isValidEmailFormat(v);
 
-/** Store markets: ISO countries or `PT-ISL`. */
-export function validateCountries(value: unknown, path: string, errors: ValidationIssue[]): void {
-  if (!Array.isArray(value)) {
-    errors.push({ path, code: 'invalid_country' });
-    return;
-  }
-  if (value.length === 0) errors.push({ path, code: 'required' });
-  value.forEach((c, i) => {
-    if (typeof c !== 'string' || !isMarketCode(c)) errors.push({ path: `${path}.${i}`, code: 'invalid_country' });
-  });
-}
-
 /** Validates a store settings patch and returns the normalized values to persist. */
 function normalizeStorePatch(patch: Record<string, unknown>): {
   values: Partial<StoreSettings>;
@@ -264,10 +263,10 @@ function normalizeStorePatch(patch: Record<string, unknown>): {
     if (typeof v !== 'string' || v === '' || !isTimezone(v)) errors.push({ path: 'timezone', code: 'invalid_timezone' });
     else values.timezone = v;
   }
-  if (has('markets')) {
+  if (has('shippingCountries')) {
     const before = errors.length;
-    validateCountries(patch.markets, 'markets', errors);
-    if (errors.length === before) values.markets = [...new Set(patch.markets as string[])];
+    const countries = normalizeShippingCountries(patch.shippingCountries, errors);
+    if (errors.length === before) values.shippingCountries = countries;
   }
   if (has('supportEmail')) {
     const v = str(patch.supportEmail);
@@ -311,7 +310,7 @@ const unwrapStoreValue = (stored: unknown): unknown =>
 function normalizeManualMethod(
   input: ManualMethodInput,
   defaultLocale: string,
-  markets: ReadonlySet<string>
+  countries: readonly ShippingCountry[]
 ): { values: Omit<ManualMethod, 'id' | 'position' | 'deletable'> & { position?: number }; errors: ValidationIssue[] } {
   const errors: ValidationIssue[] = [];
 
@@ -323,7 +322,7 @@ function normalizeManualMethod(
   }
   if (!name[defaultLocale]) errors.push({ path: `name.${defaultLocale}`, code: 'required' });
 
-  const rates = normalizeMarketRates(input.rates, markets, errors);
+  const rates = normalizeShippingRates(input.rates, countries, errors);
   if (!errors.some((e) => e.path.startsWith('rates')) && Object.keys(rates).length === 0) {
     errors.push({ path: 'rates', code: 'required' });
   }
@@ -352,7 +351,7 @@ function normalizeManualMethod(
 const toManualMethod = (r: any, used: ReadonlySet<number> = new Set()): ManualMethod => ({
   id: r.id,
   name: r.name ?? {},
-  rates: readMarketRates(r.rates),
+  rates: readShippingRates(r.rates),
   tax: r.tax === null || r.tax === undefined ? 23 : Number(r.tax),
   active: r.active ?? true,
   position: r.position ?? 0,
@@ -520,7 +519,7 @@ const EcommerceSettingsService = ({ strapi }: { strapi: Core.Strapi }) => {
 
   /** Normalizes a non-secret config value for storage (numbers from strings, trimmed strings). */
   const normalizeConfigValue = (field: ProviderField, value: unknown): unknown => {
-    if (field.type === 'markets') {
+    if (field.type === 'countries') {
       if (!Array.isArray(value) || value.length === 0) return undefined;
       return [...new Set(value)];
     }
@@ -541,6 +540,8 @@ const EcommerceSettingsService = ({ strapi }: { strapi: Core.Strapi }) => {
     if (!CUSTOMER_ACCOUNTS_MODES.includes(settings.customerAccountsMode as CustomerAccountsMode))
       settings.customerAccountsMode = STORE_SETTINGS_DEFAULTS.customerAccountsMode;
     if (!isSupportedCurrency(settings.currency)) settings.currency = STORE_SETTINGS_DEFAULTS.currency;
+    const countries = readShippingCountries(settings.shippingCountries);
+    settings.shippingCountries = countries.length ? countries : DEFAULT_SHIPPING_COUNTRIES;
     return settings as StoreSettings;
   };
 
@@ -771,13 +772,13 @@ const EcommerceSettingsService = ({ strapi }: { strapi: Core.Strapi }) => {
         { config: configWithDefaults(def, nextConfig), secrets: newSecrets },
         (k) => Boolean(storedSecrets[k])
       );
-      // Markets must be store markets, whether the integration is active or not.
-      const marketFields = def.fields.filter((f) => f.type === 'markets');
-      if (marketFields.length && !issues.some((i) => i.code === 'invalid_country')) {
-        const storeMarkets = new Set((await getStoreSettings()).markets);
-        for (const field of marketFields) {
+      // Countries must be shipping countries, whether the integration is active or not.
+      const countryFields = def.fields.filter((f) => f.type === 'countries');
+      if (countryFields.length && !issues.some((i) => i.code === 'invalid_country')) {
+        const shipping = new Set((await getStoreSettings()).shippingCountries.map((c) => c.country));
+        for (const field of countryFields) {
           const value = nextConfig[field.key];
-          if (Array.isArray(value) && value.some((c) => !storeMarkets.has(c))) {
+          if (Array.isArray(value) && value.some((c) => !shipping.has(c))) {
             issues.push({ path: `config.${field.key}`, code: 'invalid_country' });
           }
         }
@@ -793,11 +794,11 @@ const EcommerceSettingsService = ({ strapi }: { strapi: Core.Strapi }) => {
         );
       }
       if (def.id === STORE_PICKUP_ID && row?.active) {
-        // An active store pickup integration must keep a served market.
+        // An active store pickup integration must keep a served country.
         issues.push(
           ...storePickupActivationIssues(
             readStorePickup(row.config?.storePickup),
-            (await getStoreSettings()).markets
+            (await getStoreSettings()).shippingCountries
           )
         );
       }
@@ -881,7 +882,7 @@ const EcommerceSettingsService = ({ strapi }: { strapi: Core.Strapi }) => {
           issues.push(
             ...storePickupActivationIssues(
               readStorePickup(row?.config?.storePickup),
-              (await getStoreSettings()).markets
+              (await getStoreSettings()).shippingCountries
             )
           );
         }
@@ -983,36 +984,61 @@ const EcommerceSettingsService = ({ strapi }: { strapi: Core.Strapi }) => {
       const { values, errors } = normalizeStorePatch((patch ?? {}) as Record<string, unknown>);
       if (errors.length) throw new EcommerceValidationError('Invalid settings', errors);
 
-      if (values.markets) {
-        // A market still used by a shipping method or a carrier cannot go: nothing of this patch is saved.
-        const kept = new Set(values.markets);
-        const removed = new Set((await getStoreSettings()).markets.filter((c) => !kept.has(c)));
-        if (removed.size) {
+      if (values.shippingCountries) {
+        // A country or zone still used by a shipping method or a carrier cannot go: nothing of this
+        // patch is saved. Deactivating a country is allowed.
+        const next = values.shippingCountries;
+        const current = (await getStoreSettings()).shippingCountries;
+        const removedCountries = current.map((c) => c.country).filter((c) => !next.some((n) => n.country === c));
+        const removedZones = current.flatMap((c) => {
+          const kept = next.find((n) => n.country === c.country);
+          return kept ? c.zones.filter((z) => !kept.zones.includes(z)).map((zone) => ({ country: c.country, zone })) : [];
+        });
+        if (removedCountries.length || removedZones.length) {
           const inUse: ValidationIssue[] = [];
+          const check = (name: string, rates: ShippingRates, countriesUsed: string[] = []) => {
+            for (const country of removedCountries) {
+              if (ratesUseCountry(rates, country) || countriesUsed.includes(country)) {
+                inUse.push({ path: `shippingCountries.${country}`, code: 'COUNTRY_IN_USE', detail: name });
+              }
+            }
+            for (const { country, zone } of removedZones) {
+              if (ratesUseZone(rates, country, zone)) {
+                inUse.push({ path: `shippingCountries.${country}.${zone}`, code: 'ZONE_IN_USE', detail: name });
+              }
+            }
+          };
           const defaultLocale = await getDefaultLocale();
           const methodRows = await strapi
             .db.query(uids().manualShippingMethod)
             .findMany({ orderBy: [{ position: 'asc' }, { id: 'asc' }] });
           for (const row of methodRows) {
             const m = toManualMethod(row);
-            if (Object.keys(m.rates).some((c) => removed.has(c))) {
-              inUse.push({ path: 'markets', code: 'MARKET_IN_USE', detail: m.name[defaultLocale] ?? '' });
-            }
+            check(m.name[defaultLocale] ?? '', m.rates);
           }
           const integrations: IntegrationRow[] = await strapi.db.query(uids().integration).findMany({});
           for (const row of integrations) {
             const def = getProviderDefinition(row.providerId);
             if (!def || !row.config) continue;
-            const used =
-              def.fields.some((f) => {
-                const value = row.config?.[f.key];
-                return f.type === 'markets' && Array.isArray(value) && value.some((c) => removed.has(c));
-              }) ||
-              (def.id === DPD_PORTUGAL_ID &&
-                [...dpdRateMarkets(readDpdServices(row.config.services))].some((c) => removed.has(c))) ||
-              (def.id === STORE_PICKUP_ID &&
-                [...storePickupMarkets(readStorePickup(row.config.storePickup))].some((c) => removed.has(c)));
-            if (used) inUse.push({ path: 'markets', code: 'MARKET_IN_USE', detail: def.name });
+            const listed = def.fields.flatMap((f) => {
+              const value = row.config?.[f.key];
+              return f.type === 'countries' && Array.isArray(value) ? value.filter((c): c is string => typeof c === 'string') : [];
+            });
+            if (def.id === DPD_PORTUGAL_ID) {
+              const services = readDpdServices(row.config.services);
+              const merged: ShippingRates = {};
+              for (const id of DPD_SERVICE_IDS) {
+                for (const [country, rates] of Object.entries(services[id].rates)) {
+                  merged[country] = { base: rates.base, zones: { ...(merged[country]?.zones ?? {}), ...rates.zones } };
+                }
+              }
+              check(def.name, merged, listed);
+            } else if (def.id === STORE_PICKUP_ID) {
+              const pickup = readStorePickup(row.config.storePickup);
+              check(def.name, pickup.rates, [...listed, ...Object.keys(pickup.stores)]);
+            } else if (listed.length) {
+              check(def.name, {}, listed);
+            }
           }
           if (inUse.length) throw new EcommerceValidationError('Invalid settings', inUse);
         }
@@ -1084,7 +1110,7 @@ const EcommerceSettingsService = ({ strapi }: { strapi: Core.Strapi }) => {
       const def = requireDefinition(DPD_PORTUGAL_ID);
       const row = await findRow(DPD_PORTUGAL_ID);
       const errors: ValidationIssue[] = [];
-      const services = normalizeDpdServices(input, new Set((await getStoreSettings()).markets), errors);
+      const services = normalizeDpdServices(input, (await getStoreSettings()).shippingCountries, errors);
       if (errors.length) throw new EcommerceValidationError('Invalid settings', errors);
 
       const wasActive = row?.active ?? false;
@@ -1145,13 +1171,12 @@ const EcommerceSettingsService = ({ strapi }: { strapi: Core.Strapi }) => {
     },
 
     /**
-     * A store of `market` in the current store pickup config, or null (store pickup spec 5). The
+     * A store of `country` in the current store pickup config, or null (store pickup spec 5). The
      * module's active flag is not read: an unquoted method is already refused by the checkout.
      */
-    async findStore(market: string, id: string): Promise<PickupStore | null> {
+    async findStore(country: string, id: string): Promise<PickupStore | null> {
       const config = readStorePickup((await findRow(STORE_PICKUP_ID))?.config?.storePickup);
-      const storeMarkets = (await getStoreSettings()).markets ?? [];
-      return servedStores(config, market, storeMarkets).find((s) => s.id === id) ?? null;
+      return storesFor(config, country).find((s) => s.id === id) ?? null;
     },
 
     /**
@@ -1164,13 +1189,13 @@ const EcommerceSettingsService = ({ strapi }: { strapi: Core.Strapi }) => {
     ): Promise<{ config: StorePickupConfig; active: boolean }> {
       const def = requireDefinition(STORE_PICKUP_ID);
       const row = await findRow(STORE_PICKUP_ID);
-      const storeMarkets = (await getStoreSettings()).markets;
+      const countries = (await getStoreSettings()).shippingCountries;
       const errors: ValidationIssue[] = [];
-      const config = normalizeStorePickup(input, storeMarkets, errors);
+      const config = normalizeStorePickup(input, countries, errors);
       if (errors.length) throw new EcommerceValidationError('Invalid settings', errors);
 
       const wasActive = row?.active ?? false;
-      const active = wasActive && storePickupServedMarkets(config, storeMarkets).length > 0;
+      const active = wasActive && storePickupServedCountries(config, countries).length > 0;
 
       const q = strapi.db.query(uids().integration);
       const editorId = userId === undefined ? null : String(userId);
@@ -1223,7 +1248,7 @@ const EcommerceSettingsService = ({ strapi }: { strapi: Core.Strapi }) => {
       const { values, errors } = normalizeManualMethod(
         input ?? {},
         await getDefaultLocale(),
-        new Set((await getStoreSettings()).markets)
+        (await getStoreSettings()).shippingCountries
       );
       if (errors.length) throw new EcommerceValidationError('Invalid settings', errors);
       const q = strapi.db.query(uids().manualShippingMethod);
@@ -1246,13 +1271,13 @@ const EcommerceSettingsService = ({ strapi }: { strapi: Core.Strapi }) => {
       const existing = await q.findOne({ where: { id } });
       if (!existing) throw new EcommerceNotFoundError('Shipping method not found');
       const { id: _id, deletable: _deletable, ...current } = toManualMethod(existing);
-      // Stored prices of countries no longer markets are dropped, so they cannot block the update.
-      const markets = new Set((await getStoreSettings()).markets);
-      const storedRates = Object.fromEntries(Object.entries(current.rates).filter(([c]) => markets.has(c)));
+      // Stored rates of countries or zones no longer configured are dropped, so they cannot block the update.
+      const countries = (await getStoreSettings()).shippingCountries;
+      const storedRates = pruneShippingRates(current.rates, countries);
       const { values, errors } = normalizeManualMethod(
         { ...current, rates: storedRates, ...(input ?? {}) },
         await getDefaultLocale(),
-        markets
+        countries
       );
       if (errors.length) throw new EcommerceValidationError('Invalid settings', errors);
       const updated = await q.update({ where: { id }, data: values });

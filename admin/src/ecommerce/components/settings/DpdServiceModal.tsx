@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { useShippingZones } from '../../hooks/useShippingZones';
 import { useIntl } from 'react-intl';
 import { Button, Flex, Modal } from '@strapi/design-system';
 import { getTranslation } from '../../../core/utils/getTranslation';
@@ -18,7 +19,7 @@ type Props = {
   service: DpdService;
   locales: { code: string; name: string }[];
   defaultLocale: string;
-  /** The store markets (PICKUP keeps only PT and PT-ISL). */
+  /** The shipping countries (PICKUP keeps only Portugal). */
   markets: string[];
   onClose: () => void;
   /**
@@ -44,15 +45,17 @@ const DpdServiceModal = ({
   const { formatMessage, locale: uiLocale } = useIntl();
   const t = (key: string, values?: Record<string, any>) =>
     formatMessage({ id: getTranslation(key) }, values);
-  /** The markets this service may have prices for (PICKUP: PT and PT-ISL only). */
+  /** The countries this service may have prices for (PICKUP: Portugal only). */
   const markets = dpdServiceMarkets(id, storeMarkets);
+  const zones = useShippingZones();
 
   const [draft, setDraft] = useState<ManualMethodDraft>(() =>
     dpdServiceToDraft(
       service,
       locales.map((l) => l.code),
       uiLocale,
-      markets
+      markets,
+      zones
     )
   );
   const [errors, setErrors] = useState<ManualMethodErrors>({});

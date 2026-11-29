@@ -187,14 +187,14 @@ describe('EcommerceSettingsController — domain errors', () => {
 });
 
 describe('EcommerceSettingsController — conflicts', () => {
-  it('maps MARKET_IN_USE to 409 ConflictError with details.code', async () => {
-    const errors = [{ path: 'markets', code: 'MARKET_IN_USE', detail: 'Ibéria' }];
+  it('maps COUNTRY_IN_USE to 409 ConflictError with details.code', async () => {
+    const errors = [{ path: 'shippingCountries.PT', code: 'COUNTRY_IN_USE', detail: 'Ibéria' }];
     const rejected = vi.fn().mockRejectedValue(new EcommerceValidationError('x', errors));
     const c = mocked({ EcommerceSettingsService: { updateStoreSettings: rejected } });
     const ctx = mkCtx();
     await (c as any).updateStore(ctx);
     expect(ctx.status).toBe(409);
-    expect(ctx.body.error).toMatchObject({ status: 409, name: 'ConflictError', details: { code: 'MARKET_IN_USE', errors } });
+    expect(ctx.body.error).toMatchObject({ status: 409, name: 'ConflictError', details: { code: 'COUNTRY_IN_USE', errors } });
   });
 });
 

@@ -20,7 +20,7 @@ import SaveStorePickup from '../../usecases/settings/saveStorePickup';
 import FetchSettingsLocales from '../../usecases/settings/fetchSettingsLocales';
 import { StorePickupModal } from './StorePickupModal';
 import { extractFieldErrors } from '../../utils/productForm';
-import { marketOptions } from '../../utils/settingsForm';
+import { countryOptions } from '../../utils/settingsForm';
 import {
   storePickupErrorMap,
   storePickupSummary,
@@ -62,8 +62,7 @@ const StorePickupSection = ({
   const [loadError, setLoadError] = useState(false);
   const [editing, setEditing] = useState(false);
 
-  const islandsName = t('ecommerce.settings.markets.names.PT-ISL');
-  const countries = useMemo(() => marketOptions(uiLocale, islandsName), [uiLocale, islandsName]);
+  const countries = useMemo(() => countryOptions(uiLocale), [uiLocale]);
   const countryName = (code: string) => countries.find((c) => c.code === code)?.name ?? code;
 
   useEffect(() => {

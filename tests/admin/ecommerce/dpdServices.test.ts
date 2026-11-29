@@ -16,11 +16,13 @@ const SERVICES: DpdServices = {
     name: { pt: 'DPD Expresso', en: 'DPD Express' },
     tax: 23,
     rates: {
-      PT: [
-        { upTo: 2, price: 495 },
-        { upTo: null, price: 990 },
-      ],
-      'PT-ISL': [{ upTo: null, price: 1500 }],
+      PT: {
+        base: [
+          { upTo: 2, price: 495 },
+          { upTo: null, price: 990 },
+        ],
+        zones: { 'PT-MADEIRA': { mode: 'CUSTOM', brackets: [{ upTo: null, price: 1500 }] } },
+      },
     },
   },
   PICKUP: { active: false, name: { pt: 'DPD Pickup' }, tax: 6, rates: {} },
@@ -32,18 +34,16 @@ describe('dpd services form', () => {
   });
 
   it('round-trips the stored services', () => {
-    const markets = ['PT', 'PT-ISL', 'ES'];
-    const express = dpdServiceToDraft(SERVICES.EXPRESS, ['pt', 'en'], 'pt', markets);
-    const pickup = dpdServiceToDraft(SERVICES.PICKUP, ['pt', 'en'], 'pt', markets);
+    const markets = ['PT', 'ES'];
+    const zonesOf = { PT: ['PT-MADEIRA'] };
+    const express = dpdServiceToDraft(SERVICES.EXPRESS, ['pt', 'en'], 'pt', markets, zonesOf);
+    const pickup = dpdServiceToDraft(SERVICES.PICKUP, ['pt', 'en'], 'pt', markets, zonesOf);
     expect(express).toMatchObject({
       names: { pt: 'DPD Expresso', en: 'DPD Express' },
-      markets: ['PT', 'PT-ISL'],
-      brackets: {
-        PT: [
-          { upTo: '2', price: '4,95' },
-          { upTo: '', price: '9,90' },
-        ],
-      },
+      markets: ['PT'],
+      zones: { PT: { 'PT-MADEIRA': { mode: 'CUSTOM', rows: [{ upTo: '', price: '15,00' }] } } },
+      noBase: { PT: true },
+      brackets: { PT: [] },
       taxChoice: '23',
       active: true,
     });
@@ -52,15 +52,19 @@ describe('dpd services form', () => {
       markets: [],
       active: false,
     });
-    expect(draftToDpdService(express, 'pt')).toEqual({ errors: {}, service: SERVICES.EXPRESS });
+    // Portugal has zones: priced per zone, the base is dropped.
+    expect(draftToDpdService(express, 'pt')).toEqual({
+      errors: {},
+      service: { ...SERVICES.EXPRESS, rates: { PT: { base: null, zones: SERVICES.EXPRESS.rates.PT.zones } } },
+    });
     expect(draftToDpdService(pickup, 'pt')).toEqual({ errors: {}, service: SERVICES.PICKUP });
   });
 
-  it('drops markets that are no longer store markets', () => {
+  it('drops zones that are no longer configured', () => {
     const draft = dpdServiceToDraft(SERVICES.EXPRESS, ['pt'], 'pt', ['PT']);
     expect(draft.markets).toEqual(['PT']);
     expect(draftToDpdService(draft, 'pt').service?.rates).toEqual({
-      PT: SERVICES.EXPRESS.rates.PT,
+      PT: { base: SERVICES.EXPRESS.rates.PT.base, zones: {} },
     });
   });
 
@@ -163,12 +167,12 @@ describe('dpd portugal translations', () => {
 });
 
 describe('dpdServiceMarkets', () => {
-  it('PICKUP: only the store markets PT and PT-ISL, in store order', () => {
-    expect(dpdServiceMarkets('PICKUP', ['ES', 'PT-ISL', 'FR', 'PT'])).toEqual(['PT-ISL', 'PT']);
+  it('PICKUP: only Portugal', () => {
+    expect(dpdServiceMarkets('PICKUP', ['ES', 'FR', 'PT'])).toEqual(['PT']);
     expect(dpdServiceMarkets('PICKUP', ['ES'])).toEqual([]);
   });
 
-  it('EXPRESS: every store market', () => {
-    expect(dpdServiceMarkets('EXPRESS', ['ES', 'PT-ISL', 'PT'])).toEqual(['ES', 'PT-ISL', 'PT']);
+  it('EXPRESS: every shipping country', () => {
+    expect(dpdServiceMarkets('EXPRESS', ['ES', 'PT'])).toEqual(['ES', 'PT']);
   });
 });

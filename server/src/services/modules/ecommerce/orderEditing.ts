@@ -68,7 +68,7 @@ import { computeTotals, financialSummary, MAX_MONEY_CENTS, type Address } from '
 import { removePromotion as removalOf } from './domain/promotionRemoval';
 import { invoicedRefundAdjustment } from './domain/refunds';
 import { normalizeEmail } from './domain/email';
-import { marketCountry, marketOf } from './domain/markets';
+import { shippingDestination, type ShippingCountry } from './domain/shippingCountries';
 import { STORE_PICKUP_ID } from './domain/storePickup';
 import type {
   AppliedPromotion,
@@ -80,7 +80,7 @@ import type {
 import {
   applyPickupPoint,
   customerAddressOf as customerAddress,
-  customerMarketOf,
+  customerDestinationOf,
   deliveryChangeEntry,
   findPickupPoint,
   hasPickupPointId,
@@ -296,8 +296,8 @@ const EcommerceOrderEditingService = ({ strapi }: { strapi: Core.Strapi }) => {
   const events = (): { collector(): { emit(e: any): void; flush(): Promise<void> } } =>
     service('EcommerceEventBus');
   const storeSettings = (): {
-    getStoreSettings(): Promise<{ markets?: string[] }>;
-    findStore(market: string, id: string): Promise<PickupPointInput | null>;
+    getStoreSettings(): Promise<{ shippingCountries?: ShippingCountry[] }>;
+    findStore(country: string, id: string): Promise<PickupPointInput | null>;
   } => service('EcommerceSettingsService');
   const shipping = (): {
     quote(
@@ -309,6 +309,7 @@ const EcommerceOrderEditingService = ({ strapi }: { strapi: Core.Strapi }) => {
       serviceId: string
     ): Promise<ShippingOption | null>;
     servedCountries(providerId: string, serviceId: string): Promise<string[]>;
+    servesDestination(providerId: string, serviceId: string, country: string, postalCode?: string | null): Promise<boolean>;
   } => service('EcommerceShippingService');
   const pickupPoints = (): {
     findPoint(postalCode: string, id: string): Promise<PickupPointInput | null>;
@@ -786,9 +787,15 @@ const EcommerceOrderEditingService = ({ strapi }: { strapi: Core.Strapi }) => {
   ): Promise<PickupPointInput> => {
     const customer = customerAddressOf(order);
     if (method && isStorePickup(method.providerId, method.serviceId)) {
-      const market = customerMarketOf(order, (await storeSettings().getStoreSettings()).markets ?? []);
+      // A store of the customer's country, in the customer's effective zone (as quoted).
+      const countries: ShippingCountry[] = (await storeSettings().getStoreSettings()).shippingCountries ?? [];
+      const dest = customerDestinationOf(order, countries);
       return findPickupPoint(
-        (_postalCode, id) => storeSettings().findStore(market, id),
+        async (_postalCode, id) => {
+          const found = await storeSettings().findStore(dest.country, id);
+          const zone = found ? shippingDestination(countries, found.country, found.postalCode).effectiveZone : null;
+          return found && zone === dest.effectiveZone ? found : null;
+        },
         { pickupPointId: input?.pickupPointId },
         '',
         'pickupPostalCode'
@@ -899,18 +906,18 @@ const EcommerceOrderEditingService = ({ strapi }: { strapi: Core.Strapi }) => {
     return key(a) === key(b);
   };
 
-  /** The markets the order's current method serves, inside the store markets (market codes). */
-  const marketsOf = async (state: OrderState): Promise<string[]> => {
+  /** The shipping countries the order's current method may serve. */
+  const countriesOf = async (state: OrderState): Promise<string[]> => {
     const method = currentMethod(readShippingLines(state.order));
     return method ? shipping().servedCountries(method.providerId, method.serviceId) : [];
   };
 
-  /** The countries the order's current method serves, inside the store markets (PT-ISL gives PT). */
+  /** The countries the order's current method serves, inside the shipping countries. */
   const shippingAddressCountries = async (
     rawOrderId: number | string
   ): Promise<{ countries: string[] }> => {
     const state = await orders().computeOrderState(Number(rawOrderId));
-    return { countries: [...new Set((await marketsOf(state)).map(marketCountry))] };
+    return { countries: await countriesOf(state) };
   };
 
   /**
@@ -945,14 +952,24 @@ const EcommerceOrderEditingService = ({ strapi }: { strapi: Core.Strapi }) => {
         // Points kept on lines (charged while shipped) are replaced by the order's own: a change.
         const linePoints = !!point && hasLinePoints(readShippingLines(state.order));
         if (sameAddress(address, state.order.shippingAddress) && !linePoints) return { address, point, due: null };
-        // Only a new market is checked: an unchanged one is kept even if no longer served. The
-        // market is the country, or PT-ISL for an island postcode in a store selling there.
-        const storeMarkets = (await storeSettings().getStoreSettings()).markets ?? [];
-        const market = (a: Address | null | undefined) =>
-          marketOf(String(a?.country ?? '').toUpperCase(), a?.postalCode, storeMarkets);
-        const newMarket = market(address);
-        const marketChanged = newMarket !== market(state.order.shippingAddress);
-        if (marketChanged && !(await marketsOf(state)).includes(newMarket)) {
+        // Only a new destination (country or effective zone) is checked: an unchanged one is kept
+        // even if no longer served. The zone's own availability is decided by the quote below.
+        const countries: ShippingCountry[] = (await storeSettings().getStoreSettings()).shippingCountries ?? [];
+        const destinationKey = (a: Address | null | undefined) => {
+          const d = shippingDestination(countries, String(a?.country ?? '').toUpperCase(), a?.postalCode);
+          return `${d.country}|${d.effectiveZone ?? ''}`;
+        };
+        const method = currentMethod(readShippingLines(state.order));
+        const marketChanged = destinationKey(address) !== destinationKey(state.order.shippingAddress);
+        const served =
+          !!method &&
+          (await shipping().servesDestination(
+            method.providerId,
+            method.serviceId,
+            String(address?.country ?? '').toUpperCase(),
+            address?.postalCode
+          ));
+        if (marketChanged && !served) {
           throw new EcommerceValidationError('Invalid address', [
             { path: 'address.country', code: 'COUNTRY_NOT_SERVED' },
           ]);
@@ -1107,9 +1124,12 @@ const EcommerceOrderEditingService = ({ strapi }: { strapi: Core.Strapi }) => {
     const result = await shipping().quote(quoteRequest(state, quoted, delivery));
     const customer = customerAddress(state.order);
     if (!customer || customer === delivery) return result;
-    const storeMarkets = (await storeSettings().getStoreSettings()).markets ?? [];
-    const deliveryMarket = marketOf(String(delivery?.country ?? '').toUpperCase(), delivery?.postalCode, storeMarkets);
-    if (customerMarketOf(state.order, storeMarkets) === deliveryMarket) return result;
+    const countries: ShippingCountry[] = (await storeSettings().getStoreSettings()).shippingCountries ?? [];
+    const deliveryDest = shippingDestination(countries, String(delivery?.country ?? '').toUpperCase(), delivery?.postalCode);
+    const customerDest = customerDestinationOf(state.order, countries);
+    if (customerDest.country === deliveryDest.country && customerDest.effectiveZone === deliveryDest.effectiveZone) {
+      return result;
+    }
     const atCustomer = await shipping().quote(quoteRequest(state, quoted, customer));
     const isStore = (o: { providerId: string }) => o.providerId === STORE_PICKUP_ID;
     return {

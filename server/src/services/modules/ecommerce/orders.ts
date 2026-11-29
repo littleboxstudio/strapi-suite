@@ -75,7 +75,7 @@ import type { StockMoveInput } from './stock';
 import type { OrderHistoryEntry } from './orderHistory';
 import type { CustomerInput, GuestPassword } from './customers';
 import { normalizeEmail } from './domain/email';
-import { marketCountry, marketOf } from './domain/markets';
+import { shippingDestination, type ShippingCountry } from './domain/shippingCountries';
 import type { PickupStore } from './domain/storePickup';
 import {
   applyPickupPoint,
@@ -658,7 +658,7 @@ const EcommerceOrderService = ({ strapi }: { strapi: Core.Strapi }) => {
     findPoint(postalCode: string, id: string): Promise<PickupPoint | null>;
   } => service('EcommercePickupPointService');
   const settings = (): {
-    findStore(market: string, id: string): Promise<PickupStore | null>;
+    findStore(country: string, id: string): Promise<PickupStore | null>;
   } => service('EcommerceSettingsService');
   const refundService = (): {
     releaseStoreCreditOnCancel(
@@ -790,8 +790,10 @@ const EcommerceOrderService = ({ strapi }: { strapi: Core.Strapi }) => {
   const validateInput = async (input: CreateOrderInput, source: OrderSource) => {
     const errors: ValidationIssue[] = [];
     const store = await service('EcommerceSettingsService').getStoreSettings();
-    // An address country is allowed when one of its markets is a store market (PT-ISL allows PT).
-    const countries: string[] = (store?.markets ?? []).map(marketCountry);
+    // An address country is allowed when the store ships there (an active shipping country).
+    const countries: string[] = ((store?.shippingCountries ?? []) as ShippingCountry[])
+      .filter((c) => c.active)
+      .map((c) => c.country);
 
     const c = (input?.customer ?? {}) as Record<string, unknown>;
     const customer = {
@@ -962,11 +964,18 @@ const EcommerceOrderService = ({ strapi }: { strapi: Core.Strapi }) => {
   ): Promise<{ shippingAddress: Address; pickupPoint: OrderPickupPoint } | null> => {
     if (!isPickupMethod(v.providerId, v.serviceId)) return null;
     if (isStorePickup(v.providerId, v.serviceId)) {
-      const storeMarkets: string[] =
-        (await service('EcommerceSettingsService').getStoreSettings())?.markets ?? [];
-      const market = marketOf(v.shippingAddress.country, v.shippingAddress.postalCode, storeMarkets);
+      // A store of the address's country, in the address's effective zone (as quoted).
+      const countries: ShippingCountry[] =
+        (await service('EcommerceSettingsService').getStoreSettings())?.shippingCountries ?? [];
+      const zoneOf = (country: string, postalCode: string | null | undefined) =>
+        shippingDestination(countries, country, postalCode).effectiveZone;
+      const country = v.shippingAddress.country;
+      const own = zoneOf(country, v.shippingAddress.postalCode);
       const store = await findPickupPoint(
-        (_postalCode, id) => settings().findStore(market, id),
+        async (_postalCode, id) => {
+          const found = await settings().findStore(country, id);
+          return found && zoneOf(found.country, found.postalCode) === own ? found : null;
+        },
         { pickupPointId: input?.pickupPointId },
         '',
         'shippingAddress.postalCode'
@@ -996,7 +1005,7 @@ const EcommerceOrderService = ({ strapi }: { strapi: Core.Strapi }) => {
     // an unknown one becomes the default locale. E-mails, catalog texts and prices read this one.
     const validated = { ...checked, locale: await resolveLocale(strapi, checked.locale) };
     // With a pickup method the point's address is the delivery address: it is stored and it prices
-    // the shipping (its market, e.g. PT-ISL), while the customer's stays on `pickupPoint`.
+    // the shipping (its country and zone), while the customer's stays on `pickupPoint`.
     // With several charges the first one is the delivery method and carries the point.
     const firstLine = validated.shippingLines?.[0];
     const pickup = firstLine
@@ -1114,6 +1123,16 @@ const EcommerceOrderService = ({ strapi }: { strapi: Core.Strapi }) => {
 
     const guestPassword = v.customerId === undefined ? await guestPasswordFor(v.customer.email) : null;
 
+    // The destination the delivery method was priced for (order snapshot, shipping zones design).
+    const shippingCountries: ShippingCountry[] =
+      (await service('EcommerceSettingsService').getStoreSettings())?.shippingCountries ?? [];
+    const shippedTo = shippingDestination(shippingCountries, v.shippingAddress.country, v.shippingAddress.postalCode);
+    const shippingSnapshot = {
+      country: shippedTo.country,
+      regionId: shippedTo.resolution.regionId,
+      zoneRate: option.zoneRate ?? 'BASE',
+    };
+
     /** The customer the committed order belongs to (customer event log). */
     let placedFor: number | null = null;
     const attempt = async (): Promise<CreatedOrder> => {
@@ -1167,6 +1186,8 @@ const EcommerceOrderService = ({ strapi }: { strapi: Core.Strapi }) => {
               ...(option.estimatedDays !== undefined
                 ? { estimatedDays: option.estimatedDays }
                 : {}),
+              // Where it was priced: never recomputed when the settings change later.
+              ...shippingSnapshot,
             },
             promotions: storedPromotions,
             shippingLines: { lines: storedShippingLines },

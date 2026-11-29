@@ -13,6 +13,7 @@ import EcommercePickupPointService, {
 import { EcommerceCarrierError, EcommerceValidationError } from '../../../server/src/services/modules/ecommerce/errors';
 import { QUOTE_TIMEOUT_MS } from '../../../server/src/services/modules/ecommerce/shipping';
 import { DPD_PICKUP_ENDPOINT_DEFAULT } from '../../../server/src/services/modules/ecommerce/providers/definitions/dpd-portugal';
+import { toShippingCountries } from './helpers/shippingCountries';
 
 const BRACKETS = [{ upTo: null, price: 400 }];
 const point = (id: string) => ({
@@ -44,7 +45,7 @@ let warn: ReturnType<typeof vi.fn>;
 function setup(opts: Opts = {}) {
   const settings = {
     getRuntime: vi.fn(async () => ('runtime' in opts ? opts.runtime : runtime())),
-    getStoreSettings: async () => ({ markets: opts.markets ?? ['PT', 'ES'] }),
+    getStoreSettings: async () => ({ shippingCountries: toShippingCountries(opts.markets ?? ['PT', 'ES']) }),
   };
   warn = vi.fn();
   const strapi: any = { log: { warn }, plugin: () => ({ service: () => settings }) };
@@ -122,9 +123,13 @@ describe('EcommercePickupPointService.search', () => {
     expect(client.searchPudo).not.toHaveBeenCalled();
   });
 
-  it('an island postcode needs a PT-ISL PICKUP table when the store sells to PT-ISL', async () => {
+  it('an island postcode needs PICKUP available in its zone when the islands are zones', async () => {
     const markets = ['PT', 'PT-ISL'];
-    expect(await codeOf(setup({ markets }).search({ postalCode: '9000-001' }))).toBe('PICKUP_NOT_AVAILABLE');
+    const off = runtime({
+      pickup: { rates: { PT: { base: BRACKETS, zones: { 'PT-MADEIRA': { mode: 'OFF' }, 'PT-AZORES': { mode: 'OFF' } } } } },
+    });
+    expect(await codeOf(setup({ markets, runtime: off }).search({ postalCode: '9000-001' }))).toBe('PICKUP_NOT_AVAILABLE');
+    expect(await codeOf(setup({ markets, runtime: off }).search({ postalCode: '1000-001' }))).toBe('OK');
     const islands = runtime({ pickup: { rates: { PT: BRACKETS, 'PT-ISL': BRACKETS } } });
     expect(await codeOf(setup({ markets, runtime: islands }).search({ postalCode: '9000-001' }))).toBe('OK');
     // Without PT-ISL in the store, an island postcode is PT.

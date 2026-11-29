@@ -1,21 +1,39 @@
 import { useMemo, useState, type ReactNode } from 'react';
 import { useIntl } from 'react-intl';
-import { Box, Button, Field, Flex, IconButton, Typography } from '@strapi/design-system';
+import {
+  Box,
+  Button,
+  Divider,
+  Field,
+  Flex,
+  IconButton,
+  SingleSelect,
+  SingleSelectOption,
+  Typography,
+} from '@strapi/design-system';
 import { Plus, Trash } from '@strapi/icons';
 import { getTranslation } from '../../../core/utils/getTranslation';
 import { FilteredMarkets, MarketPicker, MarketCard } from './MarketPicker';
 import { BracketRows } from './BracketRows';
+import { NOTICE_BACKGROUND, NOTICE_TEXT } from '../orders/NoticeBar';
 import { FillMarketsModal } from './FillMarketsModal';
-import { marketOptions } from '../../utils/settingsForm';
+import { countryOptions } from '../../utils/settingsForm';
+import { zoneName } from '../../utils/shippingZones';
+import { useShippingZones } from '../../hooks/useShippingZones';
 import {
   fillAllMarkets,
   newBracketRows,
+  newMarketRates,
   type BracketDraft,
   type ManualMethodDraft,
+  type ZoneDraft,
 } from '../../utils/manualMethodForm';
 
 /** The part of a draft this editor changes. */
-export type RatesDraft = Pick<ManualMethodDraft, 'markets' | 'brackets'>;
+export type RatesDraft = Pick<ManualMethodDraft, 'markets' | 'brackets' | 'noBase' | 'zones'>;
+
+/** INHERIT: no entry (a stored zone without its own rate, before it is chosen). */
+type ZoneMode = 'INHERIT' | ZoneDraft['mode'];
 
 type Props = {
   /** The store markets; without any, only a notice is shown. */
@@ -36,6 +54,15 @@ type Props = {
   emptyText?: string;
   /** Extra content at the end of each market's card (Store pickup: the market's stores). */
   marketFooter?: (code: string, name: string) => ReactNode;
+  /**
+   * Store pickup: in a country with zones, each zone is priced only while it has stores (otherwise
+   * it says it has no store pickup), and shows its stores below.
+   */
+  perZone?: {
+    hasStores: (code: string, zone: string) => boolean;
+    noStoresText: string;
+    zoneFooter: (code: string, zone: string, label: string) => ReactNode;
+  };
 };
 
 /**
@@ -53,13 +80,15 @@ const MarketRatesEditor = ({
   required = true,
   emptyText,
   marketFooter,
+  perZone,
 }: Props) => {
   const { formatMessage, locale: uiLocale } = useIntl();
   const t = (id: string, values?: Record<string, any>) =>
     formatMessage({ id: getTranslation(id) }, values);
+  /** The zones configured per country (Settings → Shipping → Shipping zones). */
+  const zonesOf = useShippingZones();
 
-  const islandsName = t('ecommerce.settings.markets.names.PT-ISL');
-  const countries = useMemo(() => marketOptions(uiLocale, islandsName), [uiLocale, islandsName]);
+  const countries = useMemo(() => countryOptions(uiLocale), [uiLocale]);
   const countryName = (code: string) => countries.find((c) => c.code === code)?.name ?? code;
   /** The store markets, by country name. */
   const storeMarketOptions = useMemo(
@@ -71,14 +100,23 @@ const MarketRatesEditor = ({
   const errorText = (path: string) =>
     errors[path] ? t(`ecommerce.settings.errors.${errors[path]}`) : undefined;
 
-  /** A newly selected market starts with one empty row; a reselected one keeps its rows. */
+  /**
+   * A newly selected market starts with one empty row (with zones: one per zone); a reselected one
+   * keeps its rows.
+   */
   const setMarkets = (next: string[]) => {
     onChange((d) => {
       const brackets = { ...d.brackets };
+      const noBase = { ...(d.noBase ?? {}) };
+      const zones = { ...(d.zones ?? {}) };
       next.forEach((code) => {
-        if (!brackets[code]) brackets[code] = newBracketRows();
+        if (brackets[code]) return;
+        const fresh = newMarketRates(zonesOf[code] ?? []);
+        brackets[code] = fresh.brackets;
+        noBase[code] = fresh.noBase;
+        zones[code] = fresh.zones;
       });
-      return { ...d, markets: next, brackets };
+      return { ...d, markets: next, brackets, noBase, zones };
     });
     clearError('markets');
     clearError('rates');
@@ -109,6 +147,39 @@ const MarketRatesEditor = ({
   const removeRow = (code: string, index: number) => {
     changeRows(code, (rows) => rows.filter((_, i) => i !== index));
     clearErrorsUnder(`rates.${code}`);
+  };
+
+  const zoneOf = (code: string, zone: string): ZoneDraft | undefined => value.zones?.[code]?.[zone];
+
+  const changeZone = (code: string, zone: string, next: ZoneDraft | null) =>
+    onChange((d) => {
+      const own = { ...(d.zones?.[code] ?? {}) };
+      if (next) own[zone] = next;
+      else delete own[zone];
+      return { ...d, zones: { ...(d.zones ?? {}), [code]: own } };
+    });
+
+  const setZoneMode = (code: string, zone: string, mode: ZoneMode) => {
+    const current = zoneOf(code, zone);
+    if (mode === 'INHERIT') changeZone(code, zone, null);
+    else if (mode === 'OFF') changeZone(code, zone, { mode: 'OFF', rows: [] });
+    else
+      changeZone(code, zone, {
+        mode: 'CUSTOM',
+        rows: current?.rows.length ? current.rows : newBracketRows(),
+      });
+    clearErrorsUnder(`rates.${code}.zones.${zone}`);
+    clearError(`rates.${code}`);
+  };
+
+  const changeZoneRows = (
+    code: string,
+    zone: string,
+    change: (rows: BracketDraft[]) => BracketDraft[]
+  ) => {
+    const current = zoneOf(code, zone);
+    if (current?.mode !== 'CUSTOM') return;
+    changeZone(code, zone, { mode: 'CUSTOM', rows: change(current.rows) });
   };
 
   const fillAll = (rows: BracketDraft[]) => {
@@ -200,6 +271,10 @@ const MarketRatesEditor = ({
             {visibleMarkets.map((code) => {
               const rows = value.brackets[code] ?? [];
               const marketError = errors[`rates.${code}`];
+              /** A country with zones is priced per zone only (no base rate). */
+              const zoneOnly = (zonesOf[code] ?? []).length > 0;
+              /** Store pickup: a zone is priced while it has stores (no mode to choose). */
+              const byStores = zoneOnly && !!perZone;
               return (
                 <MarketCard key={code}>
                   <Flex direction="column" alignItems="stretch" gap={2}>
@@ -208,13 +283,15 @@ const MarketRatesEditor = ({
                         {countryName(code)}
                       </Typography>
                       <Flex gap={1}>
-                        <IconButton
-                          label={`${t('ecommerce.settings.manual.addRange')}: ${countryName(code)}`}
-                          variant="ghost"
-                          onClick={() => addRow(code)}
-                        >
-                          <Plus />
-                        </IconButton>
+                        {!value.noBase?.[code] && !zoneOnly && (
+                          <IconButton
+                            label={`${t('ecommerce.settings.manual.addRange')}: ${countryName(code)}`}
+                            variant="ghost"
+                            onClick={() => addRow(code)}
+                          >
+                            <Plus />
+                          </IconButton>
+                        )}
                         <IconButton
                           label={`${t('ecommerce.settings.manual.removeMarket')}: ${countryName(code)}`}
                           variant="ghost"
@@ -224,20 +301,124 @@ const MarketRatesEditor = ({
                         </IconButton>
                       </Flex>
                     </Flex>
-                    <BracketRows
-                      rows={rows}
-                      label={countryName(code)}
-                      errorText={(i, field) => errorText(`rates.${code}.${i}.${field}`)}
-                      onChange={(i, field, text) => updateRow(code, i, field, text)}
-                      onRemove={(i) => removeRow(code, i)}
-                    />
+                    {!value.noBase?.[code] && !zoneOnly && (
+                      <BracketRows
+                        rows={rows}
+                        label={countryName(code)}
+                        errorText={(i, field) => errorText(`rates.${code}.${i}.${field}`)}
+                        onChange={(i, field, text) => updateRow(code, i, field, text)}
+                        onRemove={(i) => removeRow(code, i)}
+                      />
+                    )}
                     {marketError && (
                       <Typography variant="pi" textColor="danger600" role="alert">
                         {marketError === 'required'
-                          ? t('ecommerce.settings.manual.rangesRequired')
+                          ? t(
+                              value.noBase?.[code]
+                                ? 'ecommerce.settings.manual.baseOrZoneRequired'
+                                : 'ecommerce.settings.manual.rangesRequired'
+                            )
                           : errorText(`rates.${code}`)}
                       </Typography>
                     )}
+                    {(zonesOf[code] ?? []).map((zone, zoneIndex) => {
+                      const own = zoneOf(code, zone);
+                      const mode: ZoneMode = own?.mode ?? 'INHERIT';
+                      const zoneError = errors[`rates.${code}.zones.${zone}`];
+                      const label = `${countryName(code)} · ${zoneName(zone, uiLocale)}`;
+                      const priced = byStores ? perZone!.hasStores(code, zone) : mode === 'CUSTOM';
+                      return (
+                        <Box key={zone} paddingTop={2}>
+                          {/* A separator between zones. */}
+                          {zoneIndex > 0 && (
+                            <Box paddingBottom={3}>
+                              <Divider />
+                            </Box>
+                          )}
+                          <Flex direction="column" alignItems="stretch" gap={2}>
+                            <Flex
+                              justifyContent="space-between"
+                              alignItems="center"
+                              gap={2}
+                              wrap="wrap"
+                            >
+                              <Typography fontWeight="semiBold">
+                                {zoneName(zone, uiLocale)}
+                              </Typography>
+                              <Flex gap={1} alignItems="center">
+                                {priced && (
+                                  <IconButton
+                                    label={`${t('ecommerce.settings.manual.addRange')}: ${label}`}
+                                    variant="ghost"
+                                    onClick={() =>
+                                      mode === 'CUSTOM'
+                                        ? changeZoneRows(code, zone, (r) => [
+                                            ...r,
+                                            ...newBracketRows(),
+                                          ])
+                                        : setZoneMode(code, zone, 'CUSTOM')
+                                    }
+                                  >
+                                    <Plus />
+                                  </IconButton>
+                                )}
+                                {!byStores && (
+                                  <Box style={{ minWidth: 220 }}>
+                                    <SingleSelect
+                                      size="S"
+                                      aria-label={`${t('ecommerce.settings.manual.zoneMode')}: ${label}`}
+                                      value={mode}
+                                      onChange={(next: string | number) =>
+                                        setZoneMode(code, zone, String(next) as ZoneMode)
+                                      }
+                                    >
+                                      {(['CUSTOM', 'OFF'] as const).map((m) => (
+                                        <SingleSelectOption key={m} value={m}>
+                                          {t(`ecommerce.settings.manual.zoneModes.${m}`)}
+                                        </SingleSelectOption>
+                                      ))}
+                                    </SingleSelect>
+                                  </Box>
+                                )}
+                              </Flex>
+                            </Flex>
+                            {byStores && !priced && (
+                              <Box padding={3} hasRadius style={{ background: NOTICE_BACKGROUND }}>
+                                <Typography variant="omega" style={{ color: NOTICE_TEXT }}>
+                                  {perZone!.noStoresText}
+                                </Typography>
+                              </Box>
+                            )}
+                            {priced && mode === 'CUSTOM' && own && (
+                              <BracketRows
+                                rows={own.rows}
+                                label={label}
+                                errorText={(i, field) =>
+                                  errorText(`rates.${code}.zones.${zone}.${i}.${field}`)
+                                }
+                                onChange={(i, field, text) => {
+                                  changeZoneRows(code, zone, (r) =>
+                                    r.map((row, j) => (j === i ? { ...row, [field]: text } : row))
+                                  );
+                                  clearError(`rates.${code}.zones.${zone}.${i}.${field}`);
+                                }}
+                                onRemove={(i) =>
+                                  changeZoneRows(code, zone, (r) => r.filter((_, j) => j !== i))
+                                }
+                              />
+                            )}
+                            {zoneError && (
+                              <Typography variant="pi" textColor="danger600" role="alert">
+                                {zoneError === 'required'
+                                  ? t('ecommerce.settings.manual.rangesRequired')
+                                  : errorText(`rates.${code}.zones.${zone}`)}
+                              </Typography>
+                            )}
+                            {byStores && perZone!.zoneFooter(code, zone, label)}
+                          </Flex>
+                        </Box>
+                      );
+                    })}
                     {marketFooter?.(code, countryName(code))}
                   </Flex>
                 </MarketCard>

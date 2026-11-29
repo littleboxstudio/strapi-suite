@@ -5,6 +5,7 @@ import EcommerceShippingService, {
 } from '../../../../server/src/services/modules/ecommerce/shipping';
 import { dpdPortugalAdapter } from '../../../../server/src/services/modules/ecommerce/providers/carriers/dpdPortugal';
 import type { DpdServices } from '../../../../server/src/services/modules/ecommerce/domain/dpdServices';
+import { toShippingCountries } from '../helpers/shippingCountries';
 
 const ID = 'dpd-portugal';
 const BRACKETS = (price: number) => [
@@ -13,8 +14,8 @@ const BRACKETS = (price: number) => [
 ];
 
 const services = (over: { EXPRESS?: Partial<DpdServices['EXPRESS']>; PICKUP?: Partial<DpdServices['PICKUP']> } = {}): DpdServices => ({
-  EXPRESS: { active: true, name: { pt: 'Expresso DPD', en: 'DPD Express EN' }, tax: 23, rates: { PT: BRACKETS(500) }, ...over.EXPRESS },
-  PICKUP: { active: true, name: { pt: 'Ponto DPD', en: 'DPD Pickup EN' }, tax: 23, rates: { PT: BRACKETS(300) }, ...over.PICKUP },
+  EXPRESS: { active: true, name: { pt: 'Expresso DPD', en: 'DPD Express EN' }, tax: 23, rates: { PT: BRACKETS(500) } as any, ...over.EXPRESS },
+  PICKUP: { active: true, name: { pt: 'Ponto DPD', en: 'DPD Pickup EN' }, tax: 23, rates: { PT: BRACKETS(300) } as any, ...over.PICKUP },
 });
 
 const CREDS = {
@@ -29,7 +30,7 @@ function setup(opts: { services?: DpdServices; markets?: string[]; active?: bool
       : opts.runtime;
   const settings = {
     listManualMethods: async () => [],
-    getStoreSettings: async () => ({ markets: opts.markets ?? ['PT', 'ES'] }),
+    getStoreSettings: async () => ({ shippingCountries: toShippingCountries(opts.markets ?? ['PT', 'ES']) }),
     getActiveProviders: async () => opts.carriers ?? (opts.active === false ? [] : [ID]),
     getRuntime: async (id: string) => (id === ID ? runtime : null),
   };
@@ -62,8 +63,8 @@ describe('DPD Portugal quotes', () => {
     const { options, failures } = await setup().quote(req());
     expect(failures).toEqual([]);
     expect(options).toEqual([
-      { providerId: ID, serviceId: 'PICKUP', name: 'DPD Pickup EN', price: 300, tax: 23, requiresPickupPoint: true },
-      { providerId: ID, serviceId: 'EXPRESS', name: 'DPD Express EN', price: 500, tax: 23 },
+      { providerId: ID, serviceId: 'PICKUP', name: 'DPD Pickup EN', price: 300, tax: 23, requiresPickupPoint: true, zoneRate: 'BASE' },
+      { providerId: ID, serviceId: 'EXPRESS', name: 'DPD Express EN', price: 500, tax: 23, zoneRate: 'BASE' },
     ]);
   });
 
@@ -86,46 +87,47 @@ describe('DPD Portugal quotes', () => {
   });
 
   it('a weight above the last bracket gives no option', async () => {
-    expect(await setup().quote(req({ items: [item(6)] }))).toEqual({ options: [], failures: [] });
+    expect(await setup().quote(req({ items: [item(6)] }))).toEqual({ options: [], failures: [], hint: null });
   });
 
-  it('a market without a rate table has no DPD option and is not a failure', async () => {
-    expect(await setup().quote(req({ country: 'ES', postalCode: '28001' }))).toEqual({ options: [], failures: [] });
+  it('a country without rates has no DPD option and is not a failure', async () => {
+    expect(await setup().quote(req({ country: 'ES', postalCode: '28001' }))).toEqual({ options: [], failures: [], hint: null });
   });
 
-  it('the services rates decide the served markets, not config.markets', async () => {
-    const s = setup({ services: services({ EXPRESS: { rates: { ES: BRACKETS(900) } }, PICKUP: { active: false } }) });
+  it('the services rates decide the served countries, not config.countries', async () => {
+    const s = setup({ services: services({ EXPRESS: { rates: { ES: BRACKETS(900) } as any }, PICKUP: { active: false } }) });
     const { options } = await s.quote(req({ country: 'ES', postalCode: '28001' }));
-    expect(options).toEqual([{ providerId: ID, serviceId: 'EXPRESS', name: 'DPD Express EN', price: 900, tax: 23 }]);
+    expect(options).toEqual([{ providerId: ID, serviceId: 'EXPRESS', name: 'DPD Express EN', price: 900, tax: 23, zoneRate: 'BASE' }]);
   });
 
-  describe('Portugal - Ilhas (Review Focus 1)', () => {
+  describe('island zones (Review Focus 1)', () => {
+    const OFF = { 'PT-MADEIRA': { mode: 'OFF' }, 'PT-AZORES': { mode: 'OFF' } };
     const islandServices = () =>
       services({
-        EXPRESS: { rates: { PT: BRACKETS(500), 'PT-ISL': BRACKETS(1500) } },
-        PICKUP: { rates: { PT: BRACKETS(300) } },
+        EXPRESS: { rates: { PT: BRACKETS(500), 'PT-ISL': BRACKETS(1500) } as any },
+        PICKUP: { rates: { PT: { base: BRACKETS(300), zones: OFF } } as any },
       });
     const island = req({ postalCode: '9000-001' });
 
-    it('an island postcode gets the PT-ISL rates when the store sells to PT-ISL', async () => {
+    it('an island postcode gets the island zone rate; a service unavailable there is left out', async () => {
       const { options } = await setup({ services: islandServices(), markets: ['PT', 'PT-ISL'] }).quote(island);
       expect(options.map((o) => `${o.serviceId}:${o.price}`)).toEqual(['EXPRESS:1500']);
     });
 
-    it('without PT-ISL in the store an island postcode keeps the PT rates', async () => {
+    it('without the island zones configured an island postcode gets the Portugal rates', async () => {
       const { options } = await setup({ services: islandServices(), markets: ['PT'] }).quote(island);
       expect(options.map((o) => `${o.serviceId}:${o.price}`)).toEqual(['PICKUP:300', 'EXPRESS:500']);
     });
   });
 
   it('an inactive integration is never quoted', async () => {
-    expect(await setup({ active: false }).quote(req())).toEqual({ options: [], failures: [] });
+    expect(await setup({ active: false }).quote(req())).toEqual({ options: [], failures: [], hint: null });
   });
 
   describe('the adapter alone', () => {
     const rt = (s: DpdServices) => ({ config: { services: s }, secrets: {} });
 
-    it('without a market it uses the request country', async () => {
+    it('without a destination it uses the request country, whole territory', async () => {
       const options = await dpdPortugalAdapter.quote!(req() as any, rt(services()));
       expect(options.map((o) => o.serviceId).sort()).toEqual(['EXPRESS', 'PICKUP']);
     });
@@ -136,18 +138,18 @@ describe('DPD Portugal quotes', () => {
   });
 
   describe('servedCountries', () => {
-    it('a DPD service serves the markets of its rate table inside the store markets', async () => {
+    it('a DPD service serves the countries of its rates inside the shipping countries', async () => {
       const s = setup({
-        services: services({ EXPRESS: { rates: { PT: BRACKETS(1), ES: BRACKETS(1), FR: BRACKETS(1) } } }),
+        services: services({ EXPRESS: { rates: { PT: BRACKETS(1), ES: BRACKETS(1), FR: BRACKETS(1) } as any } }),
         markets: ['PT', 'ES'],
       });
       expect(await s.servedCountries(ID, 'EXPRESS')).toEqual(['PT', 'ES']);
       expect(await s.servedCountries(ID, 'PICKUP')).toEqual(['PT']);
     });
 
-    it('ignores config.markets', async () => {
+    it('ignores config.countries', async () => {
       const s = setup({
-        runtime: { config: { markets: ['ES'], services: services() }, secrets: {}, active: true },
+        runtime: { config: { countries: ['ES'], services: services() }, secrets: {}, active: true },
       });
       expect(await s.servedCountries(ID, 'EXPRESS')).toEqual(['PT']);
     });

@@ -24,6 +24,7 @@ import {
   EcommerceValidationError,
 } from '../../../server/src/services/modules/ecommerce/errors';
 import { applyPickupPoint } from '../../../server/src/services/modules/ecommerce/domain/pickupPoints';
+import { toShippingCountries } from './helpers/shippingCountries';
 
 const group = (children: any[] = []) => ({ type: 'GROUP', operator: 'AND', children });
 
@@ -385,14 +386,14 @@ const STORE_FUNCHAL = {
   city: 'Funchal',
   country: 'PT',
 };
-const STORES: Record<string, (typeof STORE_LISBOA)[]> = { PT: [STORE_LISBOA], 'PT-ISL': [STORE_FUNCHAL] };
+const STORES: Record<string, (typeof STORE_LISBOA)[]> = { PT: [STORE_LISBOA, STORE_FUNCHAL] };
 
 const storeSetup = () => {
   const t = setup();
   const settings = t.c.services.EcommerceSettingsService;
   const getStoreSettings = settings.getStoreSettings;
-  settings.getStoreSettings = async () => ({ ...(await getStoreSettings()), markets: ['PT', 'PT-ISL'] });
-  const findStore = vi.fn(async (market: string, id: string) => STORES[market]?.find((s) => s.id === id) ?? null);
+  settings.getStoreSettings = async () => ({ ...(await getStoreSettings()), shippingCountries: toShippingCountries(['PT', 'PT-ISL']) });
+  const findStore = vi.fn(async (country: string, id: string) => STORES[country]?.find((s) => s.id === id) ?? null);
   settings.findStore = findStore;
   t.findOption.mockImplementation(async (_req: any, providerId: string, serviceId: string) =>
     providerId === 'store-pickup' && serviceId === 'STORE'
@@ -459,7 +460,7 @@ describe('storefront checkout with Store pickup (store pickup spec 5)', () => {
     t.expectNothingConsumed();
   });
 
-  it("an island address is in PT-ISL: its market's store is accepted", async () => {
+  it("an island address is in the Madeira zone: a Madeira store is accepted, a mainland one is not", async () => {
     const t = storeSetup();
     const { s } = await t.open();
     const islandAddress = { ...customerAddress, postalCode: '9000-200', city: 'Funchal' };
@@ -468,8 +469,14 @@ describe('storefront checkout with Store pickup (store pickup spec 5)', () => {
       t.storeInput({ shippingAddress: islandAddress, pickupPointId: STORE_FUNCHAL.id }),
       'key-st-004'
     );
-    expect(t.findStore).toHaveBeenCalledWith('PT-ISL', STORE_FUNCHAL.id);
+    expect(t.findStore).toHaveBeenCalledWith('PT', STORE_FUNCHAL.id);
     expect(t.c.tables[UIDS.order][0].pickupPoint).toMatchObject({ id: STORE_FUNCHAL.id });
+    const { s: s2 } = await t.open();
+    expect(
+      await issuesOf(
+        t.checkout.placeOrder(asGuest(s2), t.storeInput({ shippingAddress: islandAddress, pickupPointId: STORE_LISBOA.id }), 'key-st-004b')
+      )
+    ).toEqual([{ path: 'pickupPointId', code: 'PICKUP_POINT_INVALID' }]);
   });
 
   it('refuses a DPD PUDO id', async () => {

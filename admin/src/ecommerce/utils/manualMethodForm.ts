@@ -1,17 +1,32 @@
-import type { ManualMethod, ManualMethodInput, SettingsFieldError } from '../settingsTypes';
+import type {
+  CountryRates,
+  ManualMethod,
+  ManualMethodInput,
+  SettingsFieldError,
+  ShippingRates,
+  WeightBracket,
+  ZoneRate,
+} from '../settingsTypes';
 import { MAX_MONEY_CENTS, parseMoneyToCents } from './money';
 import { TAX_OTHER, TAX_PRESETS, centsToText, parseDecimal } from './variantDraft';
 
 /** One weight bracket as typed: `upTo` in kg (`''` = no limit, last row only), `price` in euros. */
 export type BracketDraft = { upTo: string; price: string };
 
+/** A configured zone's own rate: specific ranges, or unavailable. Inherit = no entry. */
+export type ZoneDraft = { mode: 'CUSTOM' | 'OFF'; rows: BracketDraft[] };
+
 /** What the manual method modal edits: numbers kept as typed text until saved. */
 export type ManualMethodDraft = {
   names: Record<string, string>;
-  /** Countries the method ships to, in the order chosen. */
+  /** Shipping countries the method ships to, in the order chosen (country codes). */
   markets: string[];
-  /** Weight brackets per selected country. */
+  /** The base weight ranges per selected country. */
   brackets: Record<string, BracketDraft[]>;
+  /** Countries without a base rate: the method serves only their zones with a specific rate. */
+  noBase: Record<string, boolean>;
+  /** Per selected country, the zones with their own rate (specific or unavailable). */
+  zones: Record<string, Record<string, ZoneDraft>>;
   taxChoice: string;
   taxOther: string;
   active: boolean;
@@ -27,6 +42,8 @@ export function emptyManualMethodDraft(localeCodes: string[]): ManualMethodDraft
     names: Object.fromEntries(localeCodes.map((code) => [code, ''])),
     markets: [],
     brackets: {},
+    noBase: {},
+    zones: {},
     taxChoice: String(TAX_PRESETS[0]),
     taxOther: '',
     active: true,
@@ -36,27 +53,65 @@ export function emptyManualMethodDraft(localeCodes: string[]): ManualMethodDraft
 const kgToText = (kg: number, uiLocale: string) =>
   new Intl.NumberFormat(uiLocale, { maximumFractionDigits: 3, useGrouping: false }).format(kg);
 
-/** Only the countries that are still markets; stale ones in the stored rates are dropped. */
+const isRecord = (v: unknown): v is Record<string, any> => typeof v === 'object' && v !== null && !Array.isArray(v);
+
+/** A stored country rate: the current `{ base, zones }`, or a bare bracket list (saved before zones). */
+function readCountryRates(value: unknown): CountryRates | null {
+  if (Array.isArray(value)) return { base: value as WeightBracket[], zones: {} };
+  if (!isRecord(value) || !('base' in value)) return null;
+  const base = Array.isArray(value.base) ? (value.base as WeightBracket[]) : null;
+  const zones: Record<string, ZoneRate> = {};
+  if (isRecord(value.zones)) {
+    for (const [zone, rate] of Object.entries(value.zones)) {
+      if (isRecord(rate) && rate.mode === 'OFF') zones[zone] = { mode: 'OFF' };
+      else if (isRecord(rate) && rate.mode === 'CUSTOM' && Array.isArray(rate.brackets)) {
+        zones[zone] = { mode: 'CUSTOM', brackets: rate.brackets as WeightBracket[] };
+      }
+    }
+  }
+  return { base, zones };
+}
+
+const toRows = (brackets: WeightBracket[], uiLocale: string): BracketDraft[] =>
+  brackets.map((b) => ({
+    upTo: b.upTo === null ? '' : kgToText(b.upTo, uiLocale),
+    price: centsToText(b.price, uiLocale),
+  }));
+
+/**
+ * Only the countries that are still shipping countries, and only their configured zones (`zonesOf`);
+ * stale entries in the stored rates are dropped. A country with zones has no base rate: every zone
+ * gets its own rate or is unavailable (a zone that used the base saved before the zones gets it).
+ */
 export function manualMethodToDraft(
-  method: ManualMethod,
+  method: Pick<ManualMethod, 'name' | 'rates' | 'tax' | 'active'>,
   localeCodes: string[],
   uiLocale: string,
-  markets: string[]
+  markets: string[],
+  zonesOf: Record<string, string[]> = {}
 ): ManualMethodDraft {
   const preset = TAX_PRESETS.includes(method.tax);
-  const stored = Object.keys(method.rates ?? {}).filter(
-    (code) => markets.includes(code) && Array.isArray(method.rates[code])
-  );
+  const stored: [string, CountryRates][] = Object.entries(method.rates ?? {})
+    .filter(([code]) => markets.includes(code))
+    .map(([code, value]) => [code, readCountryRates(value)] as [string, CountryRates | null])
+    .filter((entry): entry is [string, CountryRates] => entry[1] !== null);
+  const zoned = (code: string) => (zonesOf[code] ?? []).length > 0;
+  const zoneDraft = (rate: ZoneRate | undefined, base: WeightBracket[] | null): ZoneDraft => {
+    if (rate?.mode === 'CUSTOM') return { mode: 'CUSTOM', rows: toRows(rate.brackets, uiLocale) };
+    if (!rate && base) return { mode: 'CUSTOM', rows: toRows(base, uiLocale) };
+    return { mode: 'OFF', rows: [] };
+  };
   return {
     names: Object.fromEntries(localeCodes.map((code) => [code, method.name[code] ?? ''])),
-    markets: stored,
+    markets: stored.map(([code]) => code),
     brackets: Object.fromEntries(
-      stored.map((code) => [
+      stored.map(([code, r]) => [code, r.base && !zoned(code) ? toRows(r.base, uiLocale) : []])
+    ),
+    noBase: Object.fromEntries(stored.map(([code, r]) => [code, zoned(code) || r.base === null])),
+    zones: Object.fromEntries(
+      stored.map(([code, r]) => [
         code,
-        method.rates[code].map((b) => ({
-          upTo: b.upTo === null ? '' : kgToText(b.upTo, uiLocale),
-          price: centsToText(b.price, uiLocale),
-        })),
+        Object.fromEntries((zonesOf[code] ?? []).map((zone) => [zone, zoneDraft(r.zones[zone], r.base)])),
       ])
     ),
     taxChoice: preset ? String(method.tax) : TAX_OTHER,
@@ -65,14 +120,45 @@ export function manualMethodToDraft(
   };
 }
 
-/** Every selected market gets its own copy of `rows` (their current ranges are replaced). */
-export function fillAllMarkets<D extends Pick<ManualMethodDraft, 'markets' | 'brackets'>>(
+/** A newly selected country: one empty range, or (with zones) one empty range in each zone. */
+export function newMarketRates(
+  zones: string[]
+): { brackets: BracketDraft[]; noBase: boolean; zones: Record<string, ZoneDraft> } {
+  if (!zones.length) return { brackets: newBracketRows(), noBase: false, zones: {} };
+  return {
+    brackets: [],
+    noBase: true,
+    zones: Object.fromEntries(zones.map((z) => [z, { mode: 'CUSTOM' as const, rows: newBracketRows() }])),
+  };
+}
+
+/**
+ * Every selected market gets its own copy of `rows` (their current ranges are replaced); in a
+ * country priced per zone, each zone with its own rate does (unavailable zones stay so).
+ */
+export function fillAllMarkets<D extends Pick<ManualMethodDraft, 'markets' | 'brackets' | 'noBase' | 'zones'>>(
   draft: D,
   rows: BracketDraft[]
 ): D {
+  const copy = () => rows.map((b) => ({ ...b }));
+  const perZone = (code: string) => !!draft.noBase?.[code] && Object.keys(draft.zones?.[code] ?? {}).length > 0;
   return {
     ...draft,
-    brackets: Object.fromEntries(draft.markets.map((code) => [code, rows.map((b) => ({ ...b }))])),
+    brackets: Object.fromEntries(draft.markets.map((code) => [code, perZone(code) ? [] : copy()])),
+    zones: {
+      ...(draft.zones ?? {}),
+      ...Object.fromEntries(
+        draft.markets.filter(perZone).map((code) => [
+          code,
+          Object.fromEntries(
+            Object.entries(draft.zones[code]).map(([zone, z]) => [
+              zone,
+              z.mode === 'CUSTOM' ? { mode: 'CUSTOM' as const, rows: copy() } : z,
+            ])
+          ),
+        ])
+      ),
+    },
   };
 }
 
@@ -131,17 +217,40 @@ export function draftToManualMethodInput(
   });
   if (!name[defaultLocale]) errors[`name.${defaultLocale}`] = 'required';
 
-  const rates: Record<string, { upTo: number | null; price: number }[]> = {};
+  const rates: ShippingRates = {};
   if (marketsRequired && draft.markets.length === 0) errors.markets = 'required';
   draft.markets.forEach((code) => {
-    const rows = draft.brackets[code] ?? [];
-    if (rows.length === 0) {
-      errors[`rates.${code}`] = 'required';
-      return;
+    // Base ranges (errors keyed `rates.<CC>.<row>…`), unless the country has no base rate.
+    let base: WeightBracket[] | null = null;
+    if (!draft.noBase?.[code]) {
+      const rows = draft.brackets[code] ?? [];
+      if (rows.length === 0) errors[`rates.${code}`] = 'required';
+      else {
+        const result = validateBracketRows(rows, `rates.${code}`);
+        base = result.brackets;
+        Object.assign(errors, result.errors);
+      }
     }
-    const result = validateBracketRows(rows, `rates.${code}`);
-    rates[code] = result.brackets;
-    Object.assign(errors, result.errors);
+    // Each zone with its own rate (errors keyed `rates.<CC>.zones.<ZONE>…`).
+    const zones: Record<string, ZoneRate> = {};
+    Object.entries(draft.zones?.[code] ?? {}).forEach(([zone, z]) => {
+      if (z.mode === 'OFF') {
+        zones[zone] = { mode: 'OFF' };
+        return;
+      }
+      const at = `rates.${code}.zones.${zone}`;
+      if (z.rows.length === 0) {
+        errors[at] = 'required';
+        return;
+      }
+      const result = validateBracketRows(z.rows, at);
+      zones[zone] = { mode: 'CUSTOM', brackets: result.brackets };
+      Object.assign(errors, result.errors);
+    });
+    if (draft.noBase?.[code] && !Object.values(zones).some((z) => z.mode === 'CUSTOM')) {
+      errors[`rates.${code}`] = 'required';
+    }
+    rates[code] = { base, zones };
   });
 
   const taxText = draft.taxChoice === TAX_OTHER ? draft.taxOther : draft.taxChoice;
@@ -154,11 +263,15 @@ export function draftToManualMethodInput(
   return { errors, input: { name, rates, tax: tax as number, active: draft.active } };
 }
 
+/** A server rate path keyed like the draft: the base's `rates.<CC>.base…` is `rates.<CC>…`. */
+export const draftRatePath = (path: string): string => path.replace(/^((?:[A-Z]+\.)?rates\.[A-Z]{2})\.base(?=\.|$)/, '$1');
+
 /** Server errors keyed like the draft errors; first error per path wins. */
 export function manualMethodErrorMap(errors: SettingsFieldError[]): ManualMethodErrors {
   const map: ManualMethodErrors = {};
   errors.forEach(({ path, code }) => {
-    if (!(path in map)) map[path] = code;
+    const key = draftRatePath(path);
+    if (!(key in map)) map[key] = code;
   });
   return map;
 }

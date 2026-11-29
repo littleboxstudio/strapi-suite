@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { useShippingZones } from '../../hooks/useShippingZones';
 import { useIntl } from 'react-intl';
 import { useNotification } from '@strapi/strapi/admin';
 import { Button, Flex, Modal } from '@strapi/design-system';
@@ -48,8 +49,9 @@ const ManualMethodModal = ({
     formatMessage({ id: getTranslation(id) }, values);
   const codes = locales.map((l) => l.code);
 
+  const zones = useShippingZones();
   const [draft, setDraft] = useState<ManualMethodDraft>(() =>
-    method ? manualMethodToDraft(method, codes, uiLocale, markets) : emptyManualMethodDraft(codes)
+    method ? manualMethodToDraft(method, codes, uiLocale, markets, zones) : emptyManualMethodDraft(codes)
   );
   const [errors, setErrors] = useState<ManualMethodErrors>({});
   const [locale, setLocale] = useState(defaultLocale);

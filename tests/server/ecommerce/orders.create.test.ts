@@ -22,6 +22,7 @@ import {
   setupCommerce,
   type Commerce,
 } from './helpers/commerceSetup';
+import { toShippingCountries } from './helpers/shippingCountries';
 
 const P = 'plugin::littlebox-strapi-suite.ltb-st-module-ecommerce-';
 const UIDS = {
@@ -95,7 +96,7 @@ function setup(opts: { shippingPrice?: number | null } = {}) {
     }
   });
   const services: Record<string, any> = {};
-  const settings: { countries: string[]; currency?: string } = { countries: ['PT', 'ES'] };
+  const settings: { countries: string[]; currency?: string; inactive?: string[] } = { countries: ['PT', 'ES'] };
   const bus = createEventBus(() => undefined);
   const shipping = {
     findOption: vi.fn(async (_req: any, providerId: string, serviceId: string) =>
@@ -123,7 +124,13 @@ function setup(opts: { shippingPrice?: number | null } = {}) {
   services.EcommerceShippingService = shipping;
   services.EcommerceSettingsService = {
     getActiveProviders: async () => [],
-    getStoreSettings: async () => ({ markets: settings.countries, currency: settings.currency }),
+    getStoreSettings: async () => ({
+      shippingCountries: toShippingCountries(settings.countries).map((c) => ({
+        ...c,
+        active: !(settings.inactive ?? []).includes(c.country),
+      })),
+      currency: settings.currency,
+    }),
   };
   services.EcommerceEventBus = { collector: bus.collector, subscribe: bus.subscribe };
   const service = EcommerceOrderService({ strapi });
@@ -217,6 +224,40 @@ const codes = async (p: Promise<unknown>) => {
 };
 
 beforeEach(() => __resetEventHandlersForTests());
+
+describe('EcommerceOrderService.create — shipping zones', () => {
+  const island = address({ postalCode: '9000-001', city: 'Funchal' });
+
+  it('the order keeps where its shipping was priced: country, resolved region and the rate used', async () => {
+    const { service, tables, settings } = setup();
+    settings.countries = ['PT', 'PT-ISL'];
+    await service.create(input({ shippingAddress: island }), ctx);
+    expect(tables[UIDS.order][0].shippingMethod).toMatchObject({
+      country: 'PT',
+      regionId: 'PT-MADEIRA',
+      zoneRate: 'BASE',
+    });
+  });
+
+  it('a later settings change never touches the snapshot', async () => {
+    const { service, tables, settings } = setup();
+    settings.countries = ['PT', 'PT-ISL'];
+    const { id } = await service.create(input({ shippingAddress: island }), ctx);
+    const before = JSON.stringify(tables[UIDS.order][0].shippingMethod);
+    settings.countries = ['PT'];
+    await service.get(id);
+    expect(JSON.stringify(tables[UIDS.order][0].shippingMethod)).toBe(before);
+  });
+
+  it('an inactive shipping country is refused for a new order (invalid_country)', async () => {
+    const { service, tables, settings } = setup();
+    settings.inactive = ['PT'];
+    expect(await codes(service.create(input(), ctx))).toEqual(
+      expect.arrayContaining([{ path: 'shippingAddress.country', code: 'invalid_country' }])
+    );
+    expect(tables[UIDS.order]).toHaveLength(0);
+  });
+});
 
 describe('EcommerceOrderService.create — currency', () => {
   it('a new order is made in the store currency, and its view says so', async () => {

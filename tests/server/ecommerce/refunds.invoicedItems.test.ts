@@ -28,6 +28,7 @@ import {
   type InvoiceDraft,
 } from '../../../server/src/services/modules/ecommerce/providers/billing';
 import { setupCommerce, testIssueAll, UIDS, type Commerce } from './helpers/commerceSetup';
+import { toShippingCountries } from './helpers/shippingCountries';
 
 /**
  * Plan 15, Task 7 (owner decision, option a): an INVOICED refund is built from chosen invoiced
@@ -78,7 +79,7 @@ function setup() {
   const baseRuntime = settings.getRuntime;
   settings.getRuntime = async (id: string) =>
     id === 'fakebill' ? { config: {}, secrets: {}, active: true } : baseRuntime(id);
-  settings.getStoreSettings = async () => ({ markets: ['PT'], timezone: 'Europe/Lisbon' });
+  settings.getStoreSettings = async () => ({ shippingCountries: toShippingCountries(['PT']), timezone: 'Europe/Lisbon' });
   c.tables[UIDS.variant].find((v) => v.id === 10).stock = 50;
   return { c, inv: c.services.EcommerceInvoiceService, provider };
 }

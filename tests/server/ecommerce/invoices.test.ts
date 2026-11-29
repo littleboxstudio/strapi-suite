@@ -29,6 +29,7 @@ import {
   type InvoiceDraft,
 } from '../../../server/src/services/modules/ecommerce/providers/billing';
 import { setupCommerce, testIssueAll, UIDS, type Commerce } from './helpers/commerceSetup';
+import { toShippingCountries } from './helpers/shippingCountries';
 
 const address = {
   firstName: 'Ana',
@@ -89,7 +90,7 @@ function setup(opts: { caps?: { creditNotes: boolean; findByReference: boolean }
   const baseRuntime = settings.getRuntime;
   settings.getRuntime = async (id: string) => runtimes[id] ?? baseRuntime(id);
   settings.getStoreSettings = async () => ({
-    markets: ['PT'],
+    shippingCountries: toShippingCountries(['PT']),
     storefrontUrl: 'https://shop.example/',
     timezone: 'Europe/Lisbon',
   });
@@ -958,7 +959,7 @@ describe('EcommerceInvoiceService.issue', () => {
   it('logs and falls back to UTC on an invalid store time zone', async () => {
     const { c, provider } = setup();
     c.services.EcommerceSettingsService.getStoreSettings = async () => ({
-      markets: ['PT'],
+      shippingCountries: toShippingCountries(['PT']),
       timezone: 'Mars/Olympus',
     });
     const id = await order(c);

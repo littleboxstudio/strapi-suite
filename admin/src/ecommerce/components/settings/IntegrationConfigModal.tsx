@@ -21,7 +21,7 @@ import { getTranslation } from '../../../core/utils/getTranslation';
 import UpdateIntegration from '../../usecases/settings/updateIntegration';
 import FetchIntegrationLookups from '../../usecases/settings/fetchIntegrationLookups';
 import { extractFieldErrors } from '../../utils/productForm';
-import { extractErrorCode, marketOptions } from '../../utils/settingsForm';
+import { countryOptions, extractErrorCode } from '../../utils/settingsForm';
 import {
   buildIntegrationPayload,
   credentialsSaved,
@@ -52,7 +52,7 @@ const FieldGrid = styled.div`
   }
 `;
 
-/** A field that takes the whole row of the grid (the markets list). */
+/** A field that takes the whole row of the grid (the countries list). */
 const FullRow = styled.div`
   grid-column: 1 / -1;
 `;
@@ -76,7 +76,7 @@ type Props = {
   integration: IntegrationView;
   /** Errors to show on open (e.g. an activation refused for missing fields), keyed by field. */
   initialErrors?: Record<string, string>;
-  /** The store markets offered by a `markets` field. */
+  /** The shipping countries offered by a `countries` field. */
   markets?: string[];
   onClose: () => void;
   onSaved: (integration: IntegrationView) => void;
@@ -113,11 +113,10 @@ const IntegrationConfigModal = ({
   const t = (id: string, values?: Record<string, any>, defaultMessage?: string) =>
     formatMessage({ id: getTranslation(id), defaultMessage }, values);
 
-  /** The store markets by name, for `markets` fields. */
-  const islandsName = t('ecommerce.settings.markets.names.PT-ISL');
+  /** The shipping countries by name, for `countries` fields. */
   const storeMarketOptions = useMemo(
-    () => marketOptions(uiLocale, islandsName).filter((c) => markets.includes(c.code)),
-    [uiLocale, islandsName, markets]
+    () => countryOptions(uiLocale).filter((c) => markets.includes(c.code)),
+    [uiLocale, markets]
   );
 
   const [values, setValues] = useState<IntegrationFormValues>(() =>
@@ -411,7 +410,7 @@ const IntegrationConfigModal = ({
           </Flex>
         );
       }
-      case 'markets': {
+      case 'countries': {
         if (markets.length === 0) {
           return (
             <Box background="warning100" borderColor="warning200" hasRadius padding={4}>
@@ -617,7 +616,7 @@ const IntegrationConfigModal = ({
               )}
             <FieldGrid>
               {visibleFields.map((field) => (
-                <FieldCell key={field.key} full={field.type === 'markets'}>
+                <FieldCell key={field.key} full={field.type === 'countries'}>
                   <Field.Root
                     name={field.key}
                     required={showsAsRequired(field)}

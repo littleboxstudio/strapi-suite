@@ -263,6 +263,8 @@ export type PublicQuote = {
   /** ISO 4217: the store currency (cart) or the order's own. */
   currency: string;
   shippingOptions: PublicShippingOption[] | null;
+  /** The checkout must ask for (or fix) the postal code: some method depends on it. */
+  shippingHint: 'POSTAL_CODE_REQUIRED' | 'POSTAL_CODE_INVALID' | null;
   selectedShipping: PublicShippingOption | null;
 };
 
@@ -275,6 +277,8 @@ export const toPublicQuote = (
     defaultLocale: string;
     enteredCodes: string[];
     shippingOptions: PublicShippingOption[] | null;
+    /** Why some method needs more of the address (never a zone); null when nothing is missing. */
+    shippingHint?: 'POSTAL_CODE_REQUIRED' | 'POSTAL_CODE_INVALID' | null;
     /** The store currency. */
     currency: string;
   }
@@ -353,6 +357,7 @@ export const toPublicQuote = (
     ),
     currency: ctx.currency,
     shippingOptions: ctx.shippingOptions,
+    shippingHint: ctx.shippingHint ?? null,
     selectedShipping: q.shippingOption ? toPublicShippingOption(q.shippingOption) : null,
   };
 };

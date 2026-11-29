@@ -17,6 +17,7 @@ import {
   validateShipmentRequest,
 } from './domain/fulfillment';
 import { orderWeightGrams } from './domain/shippingRates';
+import { shippingDestination, type ShippingCountry, type ShippingDestination } from './domain/shippingCountries';
 import type {
   CarrierAdapter,
   CarrierTrackingEvent,
@@ -32,7 +33,7 @@ import { hasLinePoints, readShippingLines, withoutLinePoints } from './domain/sh
 import {
   applyPickupPoint,
   customerAddressOf,
-  customerMarketOf,
+  customerDestinationOf,
   deliveryChangeEntry,
   isDpdPickup,
   isStorePickup,
@@ -410,8 +411,8 @@ const EcommerceShipmentService = ({ strapi }: { strapi: Core.Strapi }) => {
     listManualMethods(): Promise<ManualMethod[]>;
     getRuntime(id: string): Promise<(ProviderRuntime & { active: boolean }) | null>;
     getStorePickup(): Promise<StorePickupConfig>;
-    findStore(market: string, id: string): Promise<PickupStore | null>;
-    getStoreSettings(): Promise<{ markets?: string[] }>;
+    findStore(country: string, id: string): Promise<PickupStore | null>;
+    getStoreSettings(): Promise<{ shippingCountries?: ShippingCountry[] }>;
   } => service('EcommerceSettingsService');
   const defaultLocale = async (): Promise<string> =>
     strapi.plugin('i18n').service('locales').getDefaultLocale();
@@ -469,10 +470,10 @@ const EcommerceShipmentService = ({ strapi }: { strapi: Core.Strapi }) => {
           country: typeof p.country === 'string' ? p.country : '',
         }
       : null;
-  /** The store markets and the order's market (its customer's own address, `customerMarketOf`). */
-  const marketOfOrder = async (order: any): Promise<{ market: string; storeMarkets: string[] }> => {
-    const storeMarkets = (await settings().getStoreSettings()).markets ?? [];
-    return { market: customerMarketOf(order, storeMarkets), storeMarkets };
+  /** The shipping countries and the order's destination (its customer's own address, `customerDestinationOf`). */
+  const destinationOfOrder = async (order: any): Promise<{ destination: ShippingDestination; countries: ShippingCountry[] }> => {
+    const countries = (await settings().getStoreSettings()).shippingCountries ?? [];
+    return { destination: customerDestinationOf(order, countries), countries };
   };
   /** The store pickup method's name: the order's own when it is a Store pickup order, else the config's. */
   const storePickupName = async (order: any, config: StorePickupConfig, locale?: string) => {
@@ -927,12 +928,12 @@ const EcommerceShipmentService = ({ strapi }: { strapi: Core.Strapi }) => {
       parcels: true,
     });
 
-    /** Store pickup: the stores of the order's market, its own store first when no longer there. */
+    /** Store pickup: the stores of the order's destination, its own store first when no longer there. */
     const storeEntry = async (name?: string): Promise<ShipMethodView> => {
       const config = await svc.getStorePickup();
       const own = storeOf(storePointOf(order));
-      const { market, storeMarkets } = await marketOfOrder(order);
-      const current = servedStores(config, market, storeMarkets);
+      const { destination, countries } = await destinationOfOrder(order);
+      const current = servedStores(config, destination, countries);
       return {
         providerId: STORE_PICKUP_ID,
         serviceId: STORE_PICKUP_SERVICE_ID,
@@ -1033,10 +1034,14 @@ const EcommerceShipmentService = ({ strapi }: { strapi: Core.Strapi }) => {
     const own = storeOf(point);
     if (!point || !own) throw invalid('method.mode', 'PICKUP_POINT_REQUIRED');
     if (!pickupPointId || own.id === pickupPointId) return own;
-    const store =
-      pickupPointId.length <= MAX_PICKUP_POINT_ID_LENGTH
-        ? await settings().findStore((await marketOfOrder(order)).market, pickupPointId)
-        : null;
+    let store: PickupStore | null = null;
+    if (pickupPointId.length <= MAX_PICKUP_POINT_ID_LENGTH) {
+      // A store of the customer's country in the customer's effective zone (as quoted).
+      const { destination, countries } = await destinationOfOrder(order);
+      const found = await settings().findStore(destination.country, pickupPointId);
+      const zone = found ? shippingDestination(countries, found.country, found.postalCode).effectiveZone : null;
+      store = found && zone === destination.effectiveZone ? found : null;
+    }
     if (!store) throw invalid('method.pickupPointId', 'PICKUP_POINT_INVALID');
     if (shipped) return storeOf(store)!;
     const change = applyPickupPoint(point.customerAddress, store);

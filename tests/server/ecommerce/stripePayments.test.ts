@@ -40,6 +40,7 @@ import {
   promotionRelations,
   registerPromotionService,
 } from './helpers/promotionFakes';
+import { toShippingCountries } from './helpers/shippingCountries';
 
 const P = 'plugin::littlebox-strapi-suite.ltb-st-module-ecommerce-';
 const UIDS = {
@@ -179,7 +180,7 @@ function setup(
   services.EcommerceSettingsService = {
     getActiveProviders: async () => [],
     getStoreSettings: async () => ({
-      markets: ['PT'],
+      shippingCountries: toShippingCountries(['PT']),
       storefrontUrl:
         opts.storefrontUrl === undefined ? 'https://shop.example/' : opts.storefrontUrl,
     }),

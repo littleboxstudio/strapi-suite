@@ -5,6 +5,7 @@ import { __resetEventHandlersForTests } from '../../../server/src/services/modul
 import { EcommerceValidationError } from '../../../server/src/services/modules/ecommerce/errors';
 import { readStorePickup } from '../../../server/src/services/modules/ecommerce/domain/storePickup';
 import { setupCommerce, UIDS, type Commerce } from './helpers/commerceSetup';
+import { toShippingCountries } from './helpers/shippingCountries';
 
 /** Store pickup at Ship (store pickup spec 6, ruling 1): no carrier, the store may be swapped. */
 
@@ -53,7 +54,7 @@ function setup(opts: { active?: string[] } = {}) {
   };
   const settings = c.services.EcommerceSettingsService;
   const getStoreSettings = settings.getStoreSettings;
-  settings.getStoreSettings = async () => ({ ...(await getStoreSettings()), markets: ['PT', 'PT-ISL'] });
+  settings.getStoreSettings = async () => ({ ...(await getStoreSettings()), shippingCountries: toShippingCountries(['PT', 'PT-ISL']) });
   settings.getActiveProviders = async () => state.active;
   settings.listManualMethods = async () => [
     { id: 1, name: { en: 'Standard' }, rates: {}, tax: 23, active: true },

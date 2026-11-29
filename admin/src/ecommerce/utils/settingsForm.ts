@@ -27,10 +27,6 @@ export const COUNTRY_CODES = [
   'VN', 'VU', 'WF', 'WS', 'YE', 'YT', 'ZA', 'ZM', 'ZW',
 ] as const;
 
-const COUNTRY_SET = new Set<string>(COUNTRY_CODES);
-
-/** Portugal - Ilhas (Azores and Madeira): the only market that is not a country. */
-export const ISLANDS_MARKET = 'PT-ISL';
 
 /** The store settings as the form keeps them: optional fields are empty strings, never null. */
 export type StoreForm = {
@@ -39,7 +35,6 @@ export type StoreForm = {
   storefrontUrl: string;
   supportEmail: string;
   timezone: string;
-  markets: string[];
   /** Carried through untouched so saving another section never loses the session lifetime. */
   checkoutSessionTtlHours?: number;
   customerAccountsMode: CustomerAccountsMode;
@@ -61,19 +56,6 @@ export function isValidHexColor(value: string): boolean {
   return /^#[0-9a-fA-F]{6}$/.test(value);
 }
 
-/**
- * Upper-cased, de-duplicated market codes (ISO countries or `PT-ISL`), in their first-seen order;
- * anything else is dropped.
- */
-export function normalizeMarkets(values: string[]): string[] {
-  const result: string[] = [];
-  values.forEach((value) => {
-    const code = value.trim().toUpperCase();
-    if ((COUNTRY_SET.has(code) || code === ISLANDS_MARKET) && !result.includes(code)) result.push(code);
-  });
-  return result;
-}
-
 /** Every country with its name in `locale`, sorted by name. */
 export function countryOptions(locale: string): { code: string; name: string }[] {
   let names: Intl.DisplayNames | null = null;
@@ -83,16 +65,6 @@ export function countryOptions(locale: string): { code: string; name: string }[]
     names = null;
   }
   return COUNTRY_CODES.map((code) => ({ code, name: names?.of(code) ?? code })).sort((a, b) =>
-    a.name.localeCompare(b.name, locale)
-  );
-}
-
-/**
- * Every market a store can sell to: the countries plus Portugal - Ilhas (`islandsName`, translated
- * by the caller), sorted by name. Address forms use `countryOptions`: an address is never `PT-ISL`.
- */
-export function marketOptions(locale: string, islandsName: string): { code: string; name: string }[] {
-  return [...countryOptions(locale), { code: ISLANDS_MARKET, name: islandsName }].sort((a, b) =>
     a.name.localeCompare(b.name, locale)
   );
 }
@@ -122,7 +94,6 @@ export function storeFormFromSettings(settings: StoreSettings): StoreForm {
     storefrontUrl: settings.storefrontUrl ?? '',
     supportEmail: settings.supportEmail ?? '',
     timezone: settings.timezone,
-    markets: [...settings.markets],
     customerAccountsMode: settings.customerAccountsMode ?? 'GUEST_ONLY',
     currency: settings.currency ?? DEFAULT_CURRENCY,
     ...(settings.checkoutSessionTtlHours !== undefined && {
@@ -139,7 +110,6 @@ export function buildStoreSettingsInput(form: StoreForm): StoreSettingsInput {
     storefrontUrl: optional(form.storefrontUrl),
     supportEmail: optional(form.supportEmail),
     timezone: form.timezone,
-    markets: normalizeMarkets(form.markets),
     customerAccountsMode: form.customerAccountsMode,
     currency: form.currency,
     ...(form.checkoutSessionTtlHours !== undefined && {
@@ -163,7 +133,6 @@ export function validateStoreForm(form: StoreForm): SettingsFieldError[] {
   const email = form.supportEmail.trim();
   if (email !== '' && !isEmail(email)) push('supportEmail', 'invalid_email');
   if (form.timezone === '' || !isTimezone(form.timezone)) push('timezone', 'invalid_timezone');
-  if (normalizeMarkets(form.markets).length === 0) push('markets', 'required');
   if (!(STORE_CURRENCIES as readonly string[]).includes(form.currency)) push('currency', 'invalid_currency');
   if (form.customerAccountsMode !== 'GUEST_ONLY' && form.storefrontUrl.trim() === '')
     push('customerAccountsMode', 'storefront_url_required');
@@ -193,13 +162,6 @@ export function currencyLocks(errors: SettingsFieldError[]): { code: CurrencyLoc
   return errors
     .filter((e) => e.path === 'currency' && e.code.startsWith('CURRENCY_LOCKED_'))
     .map((e) => ({ code: e.code as CurrencyLockCode, count: Number(e.detail) || 0 }));
-}
-
-/** Names of the shipping methods and carriers that still use markets the save tried to remove. */
-export function marketInUseNames(errors: SettingsFieldError[]): string[] {
-  return errors
-    .filter((e) => e.code === 'MARKET_IN_USE' && typeof e.detail === 'string')
-    .map((e) => e.detail as string);
 }
 
 /** `details.code` of a secret or e-mail error thrown by Strapi's fetch client, or null. */

@@ -5,6 +5,7 @@ import type {
   StorePickupInput,
 } from '../settingsTypes';
 import {
+  draftRatePath,
   draftToManualMethodInput,
   manualMethodToDraft,
   type ManualMethodDraft,
@@ -22,12 +23,15 @@ const STORE_FIELD_RULES: Record<StoreField, { max: number; required: boolean }> 
   city: { max: 100, required: true },
 };
 
-/** One store as typed. `key` identifies the row in the list; `id` is null for a new store. */
-export type StoreDraft = { key: string; id: string | null } & Record<StoreField, string>;
+/**
+ * One store as typed. `key` identifies the row in the list; `id` is null for a new store. `zone`:
+ * the zone it belongs to in a country with zones (null: none of the country's zones, or no zones).
+ */
+export type StoreDraft = { key: string; id: string | null; zone: string | null } & Record<StoreField, string>;
 
-/** The Store pickup modal: edited like a manual method, plus the stores of each market. */
+/** The Store pickup modal: edited like a manual method, plus the stores of each country. */
 export type StorePickupDraft = ManualMethodDraft & {
-  /** Stores per store market (only selected ones are saved; deselecting a market asks to drop them). */
+  /** Stores per shipping country (only selected ones are saved; deselecting a country asks to drop them). */
   stores: Record<string, StoreDraft[]>;
 };
 
@@ -38,7 +42,7 @@ let keySeq = 0;
 const newKey = () => `new-${++keySeq}`;
 
 export function emptyStoreDraft(): StoreDraft {
-  return { key: newKey(), id: null, name: '', address: '', address2: '', postalCode: '', city: '' };
+  return { key: newKey(), id: null, zone: null, name: '', address: '', address2: '', postalCode: '', city: '' };
 }
 
 /** Error code per field of one store (`required`, `too_long`). */
@@ -56,25 +60,26 @@ export function validateStoreDraft(store: StoreDraft): Partial<Record<StoreField
   return errors;
 }
 
-/** Only markets that are still store markets are kept. */
+/**
+ * Only countries that are still shipping countries (and their configured zones) are kept. A country
+ * with zones has no base rate: each zone with stores keeps its rate (or takes the base saved before
+ * the zones) and the others are unavailable.
+ */
 export function storePickupToDraft(
   config: StorePickupConfig,
   localeCodes: string[],
   uiLocale: string,
-  markets: string[]
+  markets: string[],
+  zonesOf: Record<string, string[]> = {}
 ): StorePickupDraft {
-  const method = manualMethodToDraft(
-    { ...config, id: 0, position: 0, active: true },
-    localeCodes,
-    uiLocale,
-    markets
-  );
+  const method = manualMethodToDraft({ ...config, active: true }, localeCodes, uiLocale, markets, zonesOf);
   const stores: Record<string, StoreDraft[]> = {};
   Object.entries(config.stores ?? {}).forEach(([market, list]) => {
     if (!markets.includes(market) || !Array.isArray(list)) return;
     stores[market] = list.map((s) => ({
       key: s.id,
       id: s.id,
+      zone: s.zone && (zonesOf[market] ?? []).includes(s.zone) ? s.zone : null,
       name: s.name,
       address: s.address,
       address2: s.address2 ?? '',
@@ -82,7 +87,71 @@ export function storePickupToDraft(
       city: s.city,
     }));
   });
-  return { ...method, stores };
+  const draft = { ...method, stores };
+  draft.markets.forEach((market) => {
+    const zones = zonesOf[market] ?? [];
+    if (!zones.length) return;
+    const base = method.noBase[market] ? [] : method.brackets[market] ?? [];
+    draft.noBase = { ...draft.noBase, [market]: true };
+    draft.brackets = { ...draft.brackets, [market]: [] };
+    draft.zones = {
+      ...draft.zones,
+      [market]: Object.fromEntries(
+        zones.map((zone) => {
+          const own = method.zones[market]?.[zone];
+          const hasStores = (stores[market] ?? []).some((st) => st.zone === zone);
+          if (hasStores && own?.mode === 'CUSTOM') return [zone, own];
+          if (hasStores && !own && base.length) return [zone, { mode: 'CUSTOM' as const, rows: base.map((r) => ({ ...r })) }];
+          return [zone, { mode: 'OFF' as const, rows: [] }];
+        })
+      ),
+    };
+  });
+  return draft;
+}
+
+/** The stores of one zone of a country (null: those in none of its zones), with their index. */
+export function storesOfZone(
+  draft: StorePickupDraft,
+  market: string,
+  zone: string | null
+): { index: number; store: StoreDraft }[] {
+  return (draft.stores[market] ?? [])
+    .map((store, index) => ({ index, store }))
+    .filter(({ store }) => store.zone === zone);
+}
+
+/**
+ * The draft as saved: in a country with zones, no base rate; a zone with stores is priced (a zone
+ * that just got its first store has no ranges yet: `required`), the others unavailable. A country
+ * with zones and no store in any of them is left out (not offered).
+ */
+function zonedRates(draft: StorePickupDraft, zonesOf: Record<string, string[]>): StorePickupDraft {
+  let next = draft;
+  draft.markets.forEach((market) => {
+    const zones = zonesOf[market] ?? [];
+    if (!zones.length) return;
+    const stores = draft.stores[market] ?? [];
+    if (!stores.some((st) => st.zone !== null && zones.includes(st.zone))) {
+      next = { ...next, markets: next.markets.filter((m) => m !== market) };
+      return;
+    }
+    next = {
+      ...next,
+      noBase: { ...next.noBase, [market]: true },
+      zones: {
+        ...next.zones,
+        [market]: Object.fromEntries(
+          zones.map((zone) => {
+            const own = draft.zones[market]?.[zone];
+            if (!stores.some((st) => st.zone === zone)) return [zone, { mode: 'OFF' as const, rows: [] }];
+            return [zone, own?.mode === 'CUSTOM' ? own : { mode: 'CUSTOM' as const, rows: [] }];
+          })
+        ),
+      },
+    };
+  });
+  return next;
 }
 
 /**
@@ -91,19 +160,24 @@ export function storePickupToDraft(
  */
 export function draftToStorePickup(
   draft: StorePickupDraft,
-  defaultLocale: string
+  defaultLocale: string,
+  zonesOf: Record<string, string[]> = {}
 ): { config?: StorePickupInput; errors: StorePickupErrors } {
-  const { input, errors } = draftToManualMethodInput(draft, defaultLocale, {
+  const { input, errors } = draftToManualMethodInput(zonedRates(draft, zonesOf), defaultLocale, {
     marketsRequired: false,
   });
   const stores: Record<string, PickupStoreInput[]> = {};
   draft.markets.forEach((market) => {
     const list = draft.stores[market] ?? [];
     if (list.length === 0) return;
+    const zoned = (zonesOf[market] ?? []).length > 0;
     stores[market] = list.map((store, i) => {
       Object.entries(validateStoreDraft(store)).forEach(([field, code]) => {
         errors[`stores.${market}.${i}.${field}`] = code;
       });
+      if (zoned && store.zone === null && !errors[`stores.${market}.${i}.postalCode`]) {
+        errors[`stores.${market}.${i}.postalCode`] = 'outside_zones';
+      }
       return {
         ...(store.id ? { id: store.id } : {}),
         name: store.name.trim(),
@@ -111,6 +185,7 @@ export function draftToStorePickup(
         address2: store.address2.trim() || null,
         postalCode: store.postalCode.trim(),
         city: store.city.trim(),
+        ...(zoned ? { zone: store.zone } : {}),
       };
     });
   });
@@ -147,13 +222,19 @@ export function withoutMarketStores(draft: StorePickupDraft, markets: string[]):
   };
 }
 
-/** The store markets with a rate table and their store count, in the order of the store markets. */
+/** The shipping countries with a rate and their store count, in the order of the shipping countries. */
 export function storePickupSummary(
   config: StorePickupConfig,
   markets: string[]
 ): { market: string; stores: number }[] {
+  const hasRate = (code: string) => {
+    const r = config.rates[code] as unknown;
+    if (Array.isArray(r)) return true;
+    const c = config.rates[code];
+    return !!c && (c.base !== null || Object.values(c.zones ?? {}).some((z) => z.mode === 'CUSTOM'));
+  };
   return markets
-    .filter((m) => Array.isArray(config.rates[m]))
+    .filter(hasRate)
     .map((market) => ({ market, stores: (config.stores[market] ?? []).length }));
 }
 
@@ -161,7 +242,8 @@ export function storePickupSummary(
 export function storePickupErrorMap(errors: SettingsFieldError[]): StorePickupErrors {
   const map: StorePickupErrors = {};
   errors.forEach(({ path, code }) => {
-    if (!(path in map)) map[path] = code;
+    const key = draftRatePath(path);
+    if (!(key in map)) map[key] = code;
   });
   return map;
 }

@@ -6,14 +6,26 @@ import { EcommerceCarrierError } from './errors';
 import { builtInCarrierAdapters } from './providers/carriers';
 import type { CarrierAdapter, CarrierCallOptions } from './providers/carriers/types';
 import type { ManualMethod, StoreSettings } from './settings';
-import { orderWeightGrams, priceForWeight } from './domain/shippingRates';
-import { marketOf, storefrontMarkets, type StorefrontMarkets } from './domain/markets';
+import {
+  hasAnyRate,
+  orderWeightGrams,
+  readShippingRates,
+  selectRate,
+  type RateChoice,
+  type ShippingRates,
+} from './domain/shippingRates';
+import {
+  shippingDestination,
+  storefrontCountries,
+  type ShippingCountry,
+  type ShippingDestination,
+} from './domain/shippingCountries';
 import { storeCurrencyOf } from './domain/currency';
-import { DPD_SERVICE_IDS, dpdServedMarkets, readDpdServices } from './domain/dpdServices';
+import { DPD_SERVICE_IDS, dpdServedCountries, readDpdServices } from './domain/dpdServices';
 import type { DpdServiceId } from './domain/dpdServices';
 import { DPD_PORTUGAL_ID } from './providers/definitions/dpd-portugal';
 import { hasDpdCredentials } from './providers/carriers/dpd/client';
-import { STORE_PICKUP_ID, readStorePickup, storePickupServedMarkets } from './domain/storePickup';
+import { STORE_PICKUP_ID, readStorePickup, storePickupRates, storePickupServedCountries } from './domain/storePickup';
 import type { PickupStore } from './domain/storePickup';
 
 export type ShippingQuoteRequest = {
@@ -22,13 +34,19 @@ export type ShippingQuoteRequest = {
   items: { variantId: number; quantity: number; weight: number; width: number; height: number; depth: number }[];
   subtotal: number;
   locale: string;
-  /** Filled by `quote` before calling adapters: the address's market (`marketOf`). */
-  market?: string;
   /** Filled by `quote` before calling adapters: the fallback locale for option names. */
   defaultLocale?: string;
-  /** Filled by `quote` before calling adapters: the store markets (`marketOf`'s third argument). */
-  storeMarkets?: string[];
+  /** Filled by `quote` before calling adapters: the address seen by shipping (country, effective zone). */
+  destination?: ShippingDestination;
+  /** Filled by `quote` before calling adapters: the store's shipping countries. */
+  countries?: ShippingCountry[];
 };
+
+/**
+ * Why some method was left out for the address: its price depends on the zone and the postal code
+ * is missing or invalid. The checkout asks for the address field (never for a zone).
+ */
+export type ShippingHint = 'POSTAL_CODE_REQUIRED' | 'POSTAL_CODE_INVALID' | null;
 
 export type ShippingOption = {
   providerId: string;
@@ -41,6 +59,8 @@ export type ShippingOption = {
   requiresPickupPoint?: boolean;
   /** The stores to pick from: only on `store-pickup` options (public fields only). */
   pickupPoints?: PickupStore[];
+  /** Which rate priced it: 'BASE' (the country's) or the zone id (locally priced methods only). */
+  zoneRate?: string;
 };
 
 export type CarrierQuoter = (
@@ -95,7 +115,7 @@ const pickPoint = (p: unknown): PickupStore | null => {
 const pickOption = (o: unknown, providerId: string): ShippingOption | null => {
   const x = o as Partial<ShippingOption> | null;
   if (!x || typeof x !== 'object') return null;
-  const { price, tax, name, serviceId, estimatedDays, requiresPickupPoint, pickupPoints } = x;
+  const { price, tax, name, serviceId, estimatedDays, requiresPickupPoint, pickupPoints, zoneRate } = x;
   const valid =
     typeof price === 'number' &&
     Number.isInteger(price) &&
@@ -115,6 +135,7 @@ const pickOption = (o: unknown, providerId: string): ShippingOption | null => {
   const option: ShippingOption = { providerId, serviceId, name, price, tax };
   if (estimatedDays !== undefined) option.estimatedDays = estimatedDays;
   if (requiresPickupPoint === true) option.requiresPickupPoint = true;
+  if (typeof zoneRate === 'string' && /^[A-Z0-9-]{2,40}$/.test(zoneRate)) option.zoneRate = zoneRate;
   if (providerId === STORE_PICKUP_ID) {
     // A store option without a store to pick is useless: dropped.
     const points = Array.isArray(pickupPoints)
@@ -135,14 +156,32 @@ const failureCode = (error: unknown): string => {
   return typeof raw === 'string' && /^[A-Z_]{1,40}$/.test(raw) ? raw : 'QUOTE_FAILED';
 };
 
-/** The markets a carrier quotes for: its rate tables (DPD, active services) or `config.markets`. */
-const carrierMarkets = (providerId: string, rt: ProviderRuntime, storeMarkets: readonly string[]): string[] => {
-  if (providerId === DPD_PORTUGAL_ID) return dpdServedMarkets(readDpdServices(rt.config.services), storeMarkets);
+/** The countries a carrier quotes for: its rates (DPD, active services; store pickup) or `config.countries`. */
+const carrierCountries = (providerId: string, rt: ProviderRuntime, countries: readonly ShippingCountry[]): string[] => {
+  if (providerId === DPD_PORTUGAL_ID) return dpdServedCountries(readDpdServices(rt.config.services), countries);
   if (providerId === STORE_PICKUP_ID) {
-    return storePickupServedMarkets(readStorePickup(rt.config.storePickup), storeMarkets);
+    return storePickupServedCountries(readStorePickup(rt.config.storePickup), countries);
   }
-  const served = rt.config.markets;
-  return Array.isArray(served) ? served.filter((c): c is string => typeof c === 'string') : [];
+  const served = rt.config.countries;
+  const active = new Set(countries.filter((c) => c.active).map((c) => c.country));
+  return Array.isArray(served) ? served.filter((c): c is string => typeof c === 'string' && active.has(c)) : [];
+};
+
+/** The rate tables a carrier prices with locally (zone-dependent: may need the postal code). */
+const carrierRates = (providerId: string, rt: ProviderRuntime, countries: readonly ShippingCountry[]): ShippingRates[] => {
+  if (providerId === DPD_PORTUGAL_ID) {
+    const services = readDpdServices(rt.config.services);
+    return DPD_SERVICE_IDS.filter((id) => services[id].active).map((id) => services[id].rates);
+  }
+  if (providerId === STORE_PICKUP_ID) return [storePickupRates(readStorePickup(rt.config.storePickup), countries)];
+  return [];
+};
+
+const hintOf = (reasons: RateChoice[]): ShippingHint => {
+  const failed = reasons.map((r) => ('reason' in r ? r.reason : null));
+  if (failed.includes('POSTAL_CODE_REQUIRED')) return 'POSTAL_CODE_REQUIRED';
+  if (failed.includes('POSTAL_CODE_INVALID')) return 'POSTAL_CODE_INVALID';
+  return null;
 };
 
 const withTimeout = <T>(work: Promise<T>, ms: number): Promise<T> => {
@@ -170,17 +209,18 @@ const EcommerceShippingService = ({ strapi }: { strapi: Core.Strapi }) => {
 
   const quote = async (
     req: ShippingQuoteRequest
-  ): Promise<{ options: ShippingOption[]; failures: { providerId: string; code: string }[] }> => {
+  ): Promise<{ options: ShippingOption[]; failures: { providerId: string; code: string }[]; hint: ShippingHint }> => {
     const svc = settings();
     const [store, activeCarriers] = await Promise.all([svc.getStoreSettings(), svc.getActiveProviders('carrier')]);
     const options: ShippingOption[] = [];
     const failures: { providerId: string; code: string }[] = [];
+    const choices: RateChoice[] = [];
 
-    // The address's market (spec 8): an island postcode is PT-ISL only in a store selling there.
-    const storeMarkets = store.markets ?? [];
-    const market = marketOf(req.country, req.postalCode, storeMarkets);
-    // A market outside the store markets has no shipping (not a failure).
-    if (!storeMarkets.includes(market)) return { options, failures };
+    // The address as shipping sees it: its country's settings and the zone that decides its rates.
+    const countries = store.shippingCountries ?? [];
+    const destination = shippingDestination(countries, req.country, req.postalCode);
+    // A country the store does not ship to (or an inactive one) has no shipping (not a failure).
+    if (!destination.active) return { options, failures, hint: null };
 
     const carriers = activeCarriers.filter((id) => id !== 'manual');
     const defaultLocale =
@@ -191,22 +231,23 @@ const EcommerceShippingService = ({ strapi }: { strapi: Core.Strapi }) => {
       const grams = orderWeightGrams(req.items);
       for (const m of methods) {
         if (!m.active) continue;
-        // Stored rates that are not a bracket list (the old zone shape) are ignored.
-        const brackets = m.rates?.[market];
-        if (!Array.isArray(brackets)) continue;
-        const price = priceForWeight(brackets, grams);
-        if (price === null) continue;
+        // Each method resolves its own rate: the zone's, the country's base, or none.
+        const choice = selectRate(readShippingRates(m.rates), destination, grams);
+        choices.push(choice);
+        if (!choice.ok) continue;
+        const price = choice.price;
         options.push({
           providerId: 'manual',
           serviceId: String(m.id),
           name: m.name?.[req.locale] || (defaultLocale ? m.name?.[defaultLocale] : undefined) || '',
           price,
           tax: m.tax,
+          zoneRate: choice.zoneRate,
         });
       }
     }
 
-    const adapterReq: ShippingQuoteRequest = { ...req, market, defaultLocale, storeMarkets: [...storeMarkets] };
+    const adapterReq: ShippingQuoteRequest = { ...req, defaultLocale, destination, countries: [...countries] };
     const settled = await Promise.allSettled(
       carriers.map((providerId) =>
         withTimeout(
@@ -215,10 +256,13 @@ const EcommerceShippingService = ({ strapi }: { strapi: Core.Strapi }) => {
             if (adapter && !adapter.quote) return { options: [], invalid: false };
             const runtime = await svc.getRuntime(providerId);
             if (!adapter || !runtime || !runtime.active) throw new EcommerceCarrierError('CARRIER_NOT_CONFIGURED');
-            // A carrier only quotes for the markets it serves.
-            if (!carrierMarkets(providerId, runtime, storeMarkets).includes(market)) {
+            // A carrier only quotes for the countries it serves (store pickup: with stores there).
+            if (!carrierCountries(providerId, runtime, countries).includes(destination.country)) {
               return { options: [], invalid: false };
             }
+            // Zone-dependent local rates (DPD, store pickup) may need the postal code.
+            const grams = orderWeightGrams(req.items);
+            for (const rates of carrierRates(providerId, runtime, countries)) choices.push(selectRate(rates, destination, grams));
             // Explicit to the adapter (`timedFetch` assumes 10 s); the race below is the backstop.
             const result = await adapter.quote!(
               adapterReq,
@@ -248,47 +292,47 @@ const EcommerceShippingService = ({ strapi }: { strapi: Core.Strapi }) => {
     });
 
     options.sort(compare);
-    return { options, failures };
+    return { options, failures, hint: hintOf(choices) };
   };
 
   /**
-   * The store markets at least one active shipping method serves: an active manual method with
-   * brackets for the market, or an active carrier that quotes for it. Weight brackets still decide
-   * each quote. In the order of the store markets.
+   * The active shipping countries at least one active method may serve: an active manual method with
+   * a rate for the country (its base or a specific zone rate), or an active carrier that quotes for
+   * it. The address and the cart still decide each quote. In the order of the shipping countries.
    */
-  const shippableMarkets = async (): Promise<string[]> => {
+  const shippableCountries = async (): Promise<string[]> => {
     const svc = settings();
     const [store, active] = await Promise.all([svc.getStoreSettings(), svc.getActiveProviders('carrier')]);
-    const storeMarkets = store.markets ?? [];
+    const countries = store.shippingCountries ?? [];
     const served = new Set<string>();
     if (active.includes('manual')) {
       for (const m of await svc.listManualMethods()) {
         if (!m.active) continue;
-        for (const [market, brackets] of Object.entries(m.rates ?? {})) {
-          if (Array.isArray(brackets) && brackets.length) served.add(market);
-        }
+        const rates = readShippingRates(m.rates);
+        for (const c of countries) if (hasAnyRate(rates, c.country)) served.add(c.country);
       }
     }
     for (const providerId of active.filter((id) => id !== 'manual')) {
       if (!adapters.get(providerId)?.quote) continue;
       const runtime = await svc.getRuntime(providerId);
       if (!runtime?.active) continue;
-      for (const market of carrierMarkets(providerId, runtime, storeMarkets)) served.add(market);
+      for (const country of carrierCountries(providerId, runtime, countries)) served.add(country);
     }
-    return storeMarkets.filter((market) => served.has(market));
+    return countries.filter((c) => c.active && served.has(c.country)).map((c) => c.country);
   };
 
   return {
     registerCarrierQuoter,
     registerCarrierAdapter,
     quote,
-    shippableMarkets,
-    /** The storefront's destinations (GET /markets): markets, countries named in `locale`. */
-    /** The store markets and countries, plus the store currency (the storefront prices' one). */
-    async storefrontMarkets(locale: string): Promise<StorefrontMarkets & { currency: string }> {
+    shippableCountries,
+    /** The storefront's destinations (GET /shipping/countries), named in `locale`, plus the store currency. */
+    async storefrontCountries(
+      locale: string
+    ): Promise<{ countries: { code: string; name: string; shipping: boolean }[]; currency: string }> {
       const store = await settings().getStoreSettings();
       return {
-        ...storefrontMarkets(store.markets ?? [], new Set(await shippableMarkets()), locale),
+        countries: storefrontCountries(store.shippingCountries ?? [], new Set(await shippableCountries()), locale),
         currency: storeCurrencyOf(store),
       };
     },
@@ -315,35 +359,60 @@ const EcommerceShippingService = ({ strapi }: { strapi: Core.Strapi }) => {
       return adapters.get(providerId) ?? null;
     },
     /**
-     * The markets a method can ship to: its rates (manual, or the DPD service, active or not) or
-     * markets (other carriers), inside the store markets. Market codes, not countries: compare an
-     * address through `marketOf`.
+     * The shipping countries a method may ship to: those it has a rate for (manual, or the DPD
+     * service, active or not; store pickup with stores) or lists (other carriers).
      */
     async servedCountries(providerId: string, serviceId: string): Promise<string[]> {
       const svc = settings();
-      const markets = (await svc.getStoreSettings()).markets ?? [];
+      const countries = (await svc.getStoreSettings()).shippingCountries ?? [];
+      const all = countries.map((c) => ({ ...c, active: true }));
       let own: string[] = [];
       if (providerId === 'manual') {
         const method = (await svc.listManualMethods()).find((m) => String(m.id) === serviceId);
-        own = Object.entries(method?.rates ?? {})
-          .filter(([, brackets]) => Array.isArray(brackets))
-          .map(([country]) => country);
+        const rates = readShippingRates(method?.rates);
+        own = countries.filter((c) => hasAnyRate(rates, c.country)).map((c) => c.country);
       } else if (providerId === DPD_PORTUGAL_ID) {
         const runtime = await svc.getRuntime(providerId);
         const services = readDpdServices(runtime?.config.services);
         own = (DPD_SERVICE_IDS as readonly string[]).includes(serviceId)
-          ? Object.keys(services[serviceId as DpdServiceId].rates)
+          ? countries.filter((c) => hasAnyRate(services[serviceId as DpdServiceId].rates, c.country)).map((c) => c.country)
           : runtime
-            ? dpdServedMarkets(services, markets)
+            ? dpdServedCountries(services, all)
             : [];
       } else if (providerId === STORE_PICKUP_ID) {
         const runtime = await svc.getRuntime(providerId);
-        own = runtime ? storePickupServedMarkets(readStorePickup(runtime.config.storePickup), markets) : [];
+        own = runtime ? storePickupServedCountries(readStorePickup(runtime.config.storePickup), all) : [];
       } else {
-        const served = (await svc.getRuntime(providerId))?.config.markets;
+        const served = (await svc.getRuntime(providerId))?.config.countries;
         own = Array.isArray(served) ? served.filter((c): c is string => typeof c === 'string') : [];
       }
-      return own.filter((c) => markets.includes(c));
+      return countries.map((c) => c.country).filter((c) => own.includes(c));
+    },
+    /**
+     * Whether a method may ship to an address (its zone included), whatever the weight: its rate
+     * there (manual, DPD service, store pickup) or its countries (other carriers).
+     */
+    async servesDestination(providerId: string, serviceId: string, country: string, postalCode?: string | null): Promise<boolean> {
+      const svc = settings();
+      const countries = (await svc.getStoreSettings()).shippingCountries ?? [];
+      const dest = { ...shippingDestination(countries, country, postalCode), active: true };
+      if (!dest.known) return false;
+      const fits = (rates: ShippingRates) => {
+        const choice = selectRate(rates, dest, 0);
+        return choice.ok || ('reason' in choice && choice.reason === 'NO_BRACKET');
+      };
+      if (providerId === 'manual') {
+        const method = (await svc.listManualMethods()).find((m) => String(m.id) === serviceId);
+        return !!method && fits(readShippingRates(method.rates));
+      }
+      const runtime = await svc.getRuntime(providerId);
+      if (providerId === DPD_PORTUGAL_ID) {
+        const services = readDpdServices(runtime?.config.services);
+        return (DPD_SERVICE_IDS as readonly string[]).includes(serviceId) && fits(services[serviceId as DpdServiceId].rates);
+      }
+      if (providerId === STORE_PICKUP_ID) return fits(storePickupRates(readStorePickup(runtime?.config.storePickup), countries));
+      const served = runtime?.config.countries;
+      return Array.isArray(served) && served.includes(dest.country);
     },
     async findOption(
       req: ShippingQuoteRequest,

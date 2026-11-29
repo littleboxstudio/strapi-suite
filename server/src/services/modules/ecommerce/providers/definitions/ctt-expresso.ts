@@ -12,8 +12,8 @@ const cttExpresso: ProviderDefinition = {
     { key: 'contractNumber', type: 'string', required: true, label: `${L}.contractNumber` },
     { key: 'username', type: 'string', required: true, label: `${L}.username` },
     { key: 'password', type: 'secret', required: true, label: `${L}.password` },
-    // The markets (countries) CTT serves; the price comes from the CTT quote.
-    { key: 'markets', type: 'markets', required: true, default: [], label: `${L}.markets` },
+    // The countries CTT serves; the price comes from the CTT quote.
+    { key: 'countries', type: 'countries', required: true, default: [], label: `${L}.countries` },
   ],
   async testConnection() {
     return { ok: false, code: 'NOT_IMPLEMENTED' };
