@@ -164,6 +164,17 @@ describe('DPD Portugal services settings', () => {
     expect(err.errors).toEqual([{ path: 'services.EXPRESS.rates.FR', code: 'invalid_country' }]);
   });
 
+  it('saving one service keeps the other one saved before the zones (its base becomes the zone rates)', async () => {
+    const { service } = await configured();
+    await service.saveDpdServices({ EXPRESS: { rates: { PT: RATE } }, PICKUP: { rates: { PT: RATE } } });
+    await service.updateStoreSettings({ shippingCountries: [{ country: 'PT', zones: ['PT-CONTINENTAL', 'PT-MADEIRA'] }, { country: 'ES' }] } as any);
+    const stored = await service.getDpdServices();
+    const perZone = { 'PT-CONTINENTAL': { mode: 'CUSTOM', brackets: RATE }, 'PT-MADEIRA': { mode: 'CUSTOM', brackets: RATE } };
+    // The admin sends the edited EXPRESS per zone and PICKUP as it was stored.
+    const res = await service.saveDpdServices({ ...stored, EXPRESS: { ...stored.EXPRESS, rates: { PT: { base: null, zones: perZone } } } });
+    expect(res.services.PICKUP.rates).toEqual({ PT: { base: null, zones: perZone } });
+  });
+
   it('removing a zone used by a DPD rate table fails with ZONE_IN_USE', async () => {
     const { service } = await configured();
     await service.updateStoreSettings({ shippingCountries: [{ country: 'PT', zones: ['PT-MADEIRA', 'PT-AZORES'] }, { country: 'ES' }] } as any);

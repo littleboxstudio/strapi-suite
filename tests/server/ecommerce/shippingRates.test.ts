@@ -37,10 +37,22 @@ describe('normalizeShippingRates', () => {
     const { out, errs } = run(rates, PT_ISLANDS);
     expect(errs).toEqual([]);
     expect(out).toEqual(rates);
-    expect(run({ PT: { base: flat(300), zones: rates.PT.zones } }, PT_ISLANDS).errs).toEqual([
-      { path: 'rates.PT.base', code: 'zone_rates_only' },
-    ]);
-    expect(run({ PT: flat(300) }, PT_ISLANDS).errs).toEqual([{ path: 'rates.PT.base', code: 'zone_rates_only' }]);
+  });
+
+  it('a base rate sent for a country with zones (saved before the zones) becomes the rate of the zones that used it', () => {
+    expect(run({ PT: { base: flat(300), zones: { 'PT-AZORES': { mode: 'OFF' } } } }, PT_ISLANDS)).toEqual({
+      errs: [],
+      out: { PT: { base: null, zones: { 'PT-MADEIRA': { mode: 'CUSTOM', brackets: flat(300) }, 'PT-AZORES': { mode: 'OFF' } } } },
+    });
+    expect(run({ PT: flat(300) }, PT_ISLANDS)).toEqual({
+      errs: [],
+      out: {
+        PT: {
+          base: null,
+          zones: { 'PT-MADEIRA': { mode: 'CUSTOM', brackets: flat(300) }, 'PT-AZORES': { mode: 'CUSTOM', brackets: flat(300) } },
+        },
+      },
+    });
   });
 
   it('upper-cases country keys; null/undefined give {}; a missing zones map is {}', () => {

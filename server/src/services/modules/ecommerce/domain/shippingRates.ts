@@ -101,6 +101,19 @@ function normalizeZoneRate(value: unknown, path: string, errors: RateError[]): Z
 }
 
 /**
+ * A country with zones is priced per zone only. A base rate sent for it (a rate table saved before
+ * the zones, sent back unchanged) becomes the rate of every zone without its own: the same prices.
+ */
+function perZone(rates: CountryRates, zones: readonly string[]): CountryRates {
+  if (!zones.length || rates.base === null) return rates;
+  const base = rates.base;
+  return {
+    base: null,
+    zones: Object.fromEntries(zones.map((z) => [z, rates.zones[z] ?? ({ mode: 'CUSTOM', brackets: base } as ZoneRate)])),
+  };
+}
+
+/**
  * Validates the rates the admin sends, against the store's shipping countries and their zones.
  * Paths: `rates.<CC>`, `rates.<CC>.base[.<i>.upTo|price]`, `rates.<CC>.zones.<ZONE>[.<i>…]`.
  */
@@ -125,8 +138,7 @@ export function normalizeShippingRates(
     }
     if (Array.isArray(value)) {
       // A bare bracket list is the country's base rate (the shape before zones).
-      if (entry.zones.length) errors.push({ path: `${path}.base`, code: 'zone_rates_only' });
-      result[country] = { base: normalizeBrackets(value, `${path}.base`, errors), zones: {} };
+      result[country] = perZone({ base: normalizeBrackets(value, `${path}.base`, errors), zones: {} }, entry.zones);
       continue;
     }
     if (!isRecord(value)) {
@@ -149,12 +161,11 @@ export function normalizeShippingRates(
           if (rate) zones[zone] = rate;
         }
     }
-    // A country with zones is priced per zone only; without zones, the base is its rate.
-    if (base !== null && entry.zones.length) errors.push({ path: `${path}.base`, code: 'zone_rates_only' });
-    else if (base === null && !Object.values(zones).some((z) => z.mode === 'CUSTOM')) {
+    const rates = perZone({ base, zones }, entry.zones);
+    if (rates.base === null && !Object.values(rates.zones).some((z) => z.mode === 'CUSTOM')) {
       errors.push({ path: entry.zones.length ? path : `${path}.base`, code: 'required' });
     }
-    result[country] = { base, zones };
+    result[country] = rates;
   }
   return result;
 }

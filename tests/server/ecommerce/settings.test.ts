@@ -640,12 +640,15 @@ describe('EcommerceSettingsService — store settings', () => {
     });
   });
 
-  it('a manual method in a country with zones has no base rate', async () => {
-    const { service } = makeStrapi();
+  it('a manual method in a country with zones has no base rate: one saved before the zones is priced per zone', async () => {
+    const { service, tables } = makeStrapi();
     await service.updateStoreSettings({ shippingCountries: [{ country: 'PT', zones: ['PT-MADEIRA'] }] } as any);
-    await expect(
-      service.createManualMethod({ name: { en: 'Mail' }, rates: { PT: { base: [{ upTo: null, price: 350 }], zones: {} } } } as any)
-    ).rejects.toMatchObject({ errors: [{ path: 'rates.PT.base', code: 'zone_rates_only' }] });
+    const flat = [{ upTo: null, price: 350 }];
+    tables[UIDS.manualShippingMethod].push({ id: 7, name: { en: 'Old' }, rates: { PT: { base: flat, zones: {} } }, tax: 23, active: true, position: 1 });
+    // Switching it off sends only `active`: the stored base rate must not block it.
+    const updated = await service.updateManualMethod(7, { active: false } as any);
+    expect(updated.active).toBe(false);
+    expect(updated.rates).toEqual({ PT: { base: null, zones: { 'PT-MADEIRA': { mode: 'CUSTOM', brackets: flat } } } });
   });
 
   it('a manual method can price a zone once it is configured', async () => {

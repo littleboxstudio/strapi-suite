@@ -144,6 +144,15 @@ export function normalizeStorePickup(
 
   result.name = readNames(input.name);
   result.tax = typeof tax === 'number' ? tax : STORE_PICKUP_DEFAULTS.tax;
+  // Store pickup is priced per zone with stores: a base rate for a country with zones is refused
+  // (unlike manual methods and DPD, which turn it into zone rates), as the admin never sends one.
+  const zoneBase = isRecord(input.rates)
+    ? Object.entries(input.rates).filter(([key, value]) => {
+        const zones = countries.find((c) => c.country === key.toUpperCase())?.zones ?? [];
+        return zones.length > 0 && (Array.isArray(value) || (isRecord(value) && value.base != null));
+      })
+    : [];
+  zoneBase.forEach(([key]) => errors.push({ path: `rates.${key.toUpperCase()}.base`, code: 'zone_rates_only' }));
   result.rates = normalizeShippingRates(input.rates, countries, errors);
 
   if (input.stores === null || input.stores === undefined) return result;
@@ -203,7 +212,7 @@ export function normalizeStorePickup(
     });
     if (stores.length) result.stores[country] = stores;
   }
-  checkZoneRates(result, countries, errors);
+  if (!zoneBase.length) checkZoneRates(result, countries, errors);
   return result;
 }
 
@@ -217,8 +226,8 @@ const storesPerZone = (c: StorePickupConfig, sc: ShippingCountry, countries: rea
   }));
 
 /**
- * Countries with zones (no base rate: see `normalizeShippingRates`): a zone with stores needs its
- * own rate (`required`), a zone without stores cannot have one (`no_store`).
+ * Countries with zones (no base rate): a zone with stores needs its own rate (`required`), a zone
+ * without stores cannot have one (`no_store`).
  */
 function checkZoneRates(c: StorePickupConfig, countries: readonly ShippingCountry[], errors: FieldError[]) {
   for (const sc of countries) {
