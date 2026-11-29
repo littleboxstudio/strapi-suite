@@ -486,6 +486,7 @@ describe('EcommerceSettingsService — store settings', () => {
       storefrontApiTokenId: null,
       checkoutSessionTtlHours: 168,
       customerAccountsMode: 'GUEST_ONLY',
+      currency: 'EUR',
     });
   });
 
@@ -672,6 +673,99 @@ describe('EcommerceSettingsService — store settings', () => {
     const err: any = await service.updateStoreSettings({ markets: ['ES'] }).catch((e) => e);
     expect(err.errors).toEqual([{ path: 'markets', code: 'MARKET_IN_USE', detail: 'CTT Expresso' }]);
     expect((await service.getStoreSettings()).markets).toEqual(['PT', 'ES']);
+  });
+
+  describe('currency', () => {
+    const future = () => new Date(Date.now() + 86_400_000).toISOString();
+    const past = () => new Date(Date.now() - 86_400_000).toISOString();
+
+    it('defaults to EUR and saves a supported currency', async () => {
+      const { service } = makeStrapi();
+      expect((await service.getStoreSettings()).currency).toBe('EUR');
+      const res = await service.updateStoreSettings({ currency: 'USD' });
+      expect(res.currency).toBe('USD');
+      expect((await service.getStoreSettings()).currency).toBe('USD');
+    });
+
+    it('rejects an unsupported currency with invalid_currency', async () => {
+      const { service } = makeStrapi();
+      for (const currency of ['JPY', 'usd', 'XYZ', '', null, 3]) {
+        const err: any = await service.updateStoreSettings({ currency } as any).catch((e) => e);
+        expect(err).toBeInstanceOf(EcommerceValidationError);
+        expect(err.errors).toEqual([{ path: 'currency', code: 'invalid_currency' }]);
+      }
+      expect((await service.getStoreSettings()).currency).toBe('EUR');
+    });
+
+    it('a stored value that is no longer supported reads as EUR', async () => {
+      const { service, tables } = makeStrapi();
+      tables[UIDS.storeSetting].push({ id: 99, key: 'currency', value: { v: 'JPY' } });
+      expect((await service.getStoreSettings()).currency).toBe('EUR');
+    });
+
+    it('saving the same currency never checks what is pending', async () => {
+      const { service, tables } = makeStrapi();
+      tables[UIDS.order].push({ id: 1, orderStatus: 'OPEN', paymentStatus: 'PENDING', currency: 'EUR' });
+      const res = await service.updateStoreSettings({ currency: 'EUR', storeName: 'Loja' });
+      expect(res.storeName).toBe('Loja');
+    });
+
+    it('is blocked while orders are unpaid, refunds are in progress or store credit has a balance', async () => {
+      const { service, tables } = makeStrapi();
+      tables[UIDS.order].push(
+        { id: 1, orderStatus: 'OPEN', paymentStatus: 'PENDING' },
+        { id: 2, orderStatus: 'OPEN', paymentStatus: 'PARTIALLY_PAID' },
+        { id: 3, orderStatus: 'OPEN', paymentStatus: 'REFUND_DUE' },
+        // Settled or closed: not pending.
+        { id: 4, orderStatus: 'OPEN', paymentStatus: 'PAID' },
+        { id: 5, orderStatus: 'CANCELLED', paymentStatus: 'PENDING' },
+        { id: 6, orderStatus: 'ARCHIVED', paymentStatus: 'REFUNDED' }
+      );
+      tables[UIDS.refund].push(
+        { id: 1, status: 'PENDING' },
+        { id: 2, status: 'PROCESSING' },
+        { id: 3, status: 'COMPLETED' },
+        { id: 4, status: 'FAILED' }
+      );
+      tables[UIDS.storeCredit].push(
+        { id: 1, status: 'ACTIVE', balance: 500, expiresAt: null },
+        { id: 2, status: 'ACTIVE', balance: 100, expiresAt: future() },
+        // Spent, expired or void: not pending.
+        { id: 3, status: 'ACTIVE', balance: 0, expiresAt: null },
+        { id: 4, status: 'ACTIVE', balance: 900, expiresAt: past() },
+        { id: 5, status: 'VOID', balance: 900, expiresAt: null }
+      );
+      const rowsBefore = JSON.stringify(tables[UIDS.storeSetting]);
+      const err: any = await service
+        .updateStoreSettings({ storeName: 'Nova', currency: 'USD' })
+        .catch((e) => e);
+      expect(err).toBeInstanceOf(EcommerceValidationError);
+      expect(err.errors).toEqual([
+        { path: 'currency', code: 'CURRENCY_LOCKED_ORDERS', detail: '3' },
+        { path: 'currency', code: 'CURRENCY_LOCKED_REFUNDS', detail: '2' },
+        { path: 'currency', code: 'CURRENCY_LOCKED_STORE_CREDITS', detail: '2' },
+      ]);
+      // Nothing of the patch is saved.
+      expect(JSON.stringify(tables[UIDS.storeSetting])).toBe(rowsBefore);
+    });
+
+    it('names only what blocks it, and saves once nothing is pending', async () => {
+      const { service, tables } = makeStrapi();
+      tables[UIDS.refund].push({ id: 1, status: 'PENDING' });
+      const err: any = await service.updateStoreSettings({ currency: 'GBP' }).catch((e) => e);
+      expect(err.errors).toEqual([{ path: 'currency', code: 'CURRENCY_LOCKED_REFUNDS', detail: '1' }]);
+
+      tables[UIDS.refund][0].status = 'COMPLETED';
+      expect((await service.updateStoreSettings({ currency: 'GBP' })).currency).toBe('GBP');
+    });
+
+    it('a currency change is audited like any other field', async () => {
+      const { service, tables } = makeStrapi();
+      await service.updateStoreSettings({ currency: 'CHF' }, '7');
+      const log = tables[UIDS.auditLog].at(-1);
+      expect(log.action).toBe('store.update');
+      expect(log.details).toEqual({ changedFields: ['currency'] });
+    });
   });
 
   it('accepts null for optional fields and ignores unknown keys', async () => {

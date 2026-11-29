@@ -19,7 +19,7 @@ import DiscountPercentInput from './DiscountPercentInput';
 import { LineThumbnail } from './OrderLinesTable';
 import { FIT_CELL, LINE_CELL, PRODUCT_CELL } from './lineCells';
 import { getTranslation } from '../../../core/utils/getTranslation';
-import { formatCents } from '../../utils/money';
+import { useFormatCents } from '../../hooks/useCurrency';
 import { lineSubtotal, lineUnitNet, type OrderLineDraft } from '../../utils/orderForm';
 import { giftLineKey } from '../../utils/createOrder';
 import type { OrderQuoteLine } from '../../orderTypes';
@@ -56,6 +56,7 @@ const OrderLinesEditor = ({
   gifts = [],
   giftLabel,
 }: Props) => {
+  const formatCents = useFormatCents();
   const { formatMessage, locale: uiLocale } = useIntl();
   const t = (id: string, values?: Record<string, any>) =>
     formatMessage({ id: getTranslation(id) }, values);

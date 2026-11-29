@@ -199,7 +199,7 @@ const CustomerOrdersSection = ({ customerId, canCreateOrder }: Props) => {
                     </Td>
                     <Td>
                       <Typography textColor="neutral800">
-                        {formatCents(order.total, uiLocale)}
+                        {formatCents(order.total, uiLocale, order.currency)}
                       </Typography>
                     </Td>
                     <Td>

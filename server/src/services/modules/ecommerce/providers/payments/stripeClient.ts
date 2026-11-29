@@ -25,7 +25,8 @@ type StripeResponse = { status: number; body: any };
 
 export type CheckoutSessionParams = {
   amount: number;
-  currency: 'EUR';
+  /** ISO 4217 (sent lower-case). */
+  currency: string;
   description: string;
   customerEmail?: string;
   successUrl: string;

@@ -642,6 +642,15 @@ describe('EcommerceStorefrontCheckoutService', () => {
       ).toEqual([{ path: 'code', code: 'STORE_CREDIT_NOT_FOUND' }]);
     });
 
+    it('a credit in another currency than the store → STORE_CREDIT_CURRENCY_MISMATCH', async () => {
+      const t = setup();
+      const issued = await t.issueCredit('ana@example.pt', 3000);
+      t.c.tables[UIDS.storeCredit].find((x) => x.id === issued.id).currency = 'USD';
+      expect(
+        await failure(t.checkout.checkStoreCredit({ code: issued.code, email: 'ana@example.pt' }))
+      ).toEqual([{ path: 'code', code: 'STORE_CREDIT_CURRENCY_MISMATCH' }]);
+    });
+
     it('an empty credit → STORE_CREDIT_EMPTY; the expiry is an ISO string', async () => {
       const t = setup();
       const issued = await t.issueCredit('ana@example.pt', 3000);

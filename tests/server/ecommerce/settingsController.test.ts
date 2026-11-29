@@ -123,6 +123,15 @@ describe('EcommerceSettingsController — domain errors', () => {
     expect(ctx.body).toEqual({ defaultLocale: 'en', locales: [{ code: 'en', name: 'English' }], aiAvailable: false });
   });
 
+  it('getCurrency answers only the store currency', async () => {
+    const c = mocked({
+      EcommerceSettingsService: { getStoreSettings: vi.fn().mockResolvedValue({ currency: 'USD', storeName: 'X' }) },
+    });
+    const ctx = mkCtx();
+    await c.getCurrency(ctx);
+    expect(ctx.body).toEqual({ currency: 'USD' });
+  });
+
   it('rethrows unknown errors', async () => {
     const c = mocked({ EcommerceSettingsService: { getStoreSettings: vi.fn().mockRejectedValue(new Error('boom')) } });
     await expect(c.getStore(mkCtx())).rejects.toThrow('boom');

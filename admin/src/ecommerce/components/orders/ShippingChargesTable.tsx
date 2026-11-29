@@ -1,7 +1,7 @@
 import { useIntl } from 'react-intl';
 import { Box, Button, Flex, Table, Tbody, Td, Th, Thead, Tr, Typography } from '@strapi/design-system';
 import { getTranslation } from '../../../core/utils/getTranslation';
-import { formatCents } from '../../utils/money';
+import { useFormatCents } from '../../hooks/useCurrency';
 import { hasRowActions, type ShippingLineRow } from '../../utils/orderEditing';
 import type { BadgeVariant } from '../../utils/statusBadges';
 import type { ShippingLineView } from '../../orderTypes';
@@ -28,6 +28,7 @@ type Props = {
  * rows add up to the charge; corrections sit, muted and indented, under the line they correct.
  */
 const ShippingChargesTable = ({ rows, onEdit, onRemove }: Props) => {
+  const formatCents = useFormatCents();
   const { formatMessage, formatDate, locale } = useIntl();
   const t = (id: string, values?: Record<string, any>, defaultMessage?: string) =>
     formatMessage({ id: getTranslation(id), defaultMessage }, values);

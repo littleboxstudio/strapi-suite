@@ -32,6 +32,7 @@ import type {
   RestoreStoreCreditResult,
   StoreCreditView,
 } from './storeCredits';
+import { orderCurrency } from './domain/currency';
 
 export const REFUND_METHODS = ['MANUAL_TRANSFER', 'STORE_CREDIT', 'STRIPE'] as const;
 export type RefundMethod = (typeof REFUND_METHODS)[number];
@@ -185,7 +186,7 @@ export const toRefundView = (r: any): RefundView => {
     items: r.scope === 'INVOICED' ? (refundItemsOf(r) ?? []) : [],
     status: r.status,
     amount: num(r.amount),
-    currency: r.currency ?? 'EUR',
+    currency: orderCurrency(r),
     reason: r.reason ?? null,
     description: r.description ?? null,
     reference: r.reference ?? null,
@@ -725,7 +726,7 @@ const EcommerceRefundService = ({ strapi }: { strapi: Core.Strapi }) => {
         ...(p.scope ? { scope: p.scope } : {}),
         status: 'COMPLETED',
         amount,
-        currency: 'EUR',
+        currency: orderCurrency(p.payment),
         reason: p.data.reason,
         description: p.data.description,
         reference: null,
@@ -801,6 +802,8 @@ const EcommerceRefundService = ({ strapi }: { strapi: Core.Strapi }) => {
    */
   const createUnitsOnly = async (p: {
     orderId: number;
+    /** The order's currency. */
+    currency: string;
     items: RefundItem[];
     reason: string;
     description: string | null;
@@ -814,7 +817,7 @@ const EcommerceRefundService = ({ strapi }: { strapi: Core.Strapi }) => {
         method: 'MANUAL_TRANSFER',
         scope: 'INVOICED',
         amount: 0,
-        currency: 'EUR',
+        currency: p.currency,
         reason: p.reason,
         description: p.description,
         reference: null,
@@ -906,7 +909,7 @@ const EcommerceRefundService = ({ strapi }: { strapi: Core.Strapi }) => {
         // Gift units only (all chosen elements valued 0): no money moves (units-only refund).
         if (items && amount === 0) {
           if (!reason) throw invalid('reason', 'required');
-          return [await createUnitsOnly({ orderId, items, reason, description, key, actor, operationId })];
+          return [await createUnitsOnly({ orderId, currency: orderCurrency(state.order), items, reason, description, key, actor, operationId })];
         }
         const issues = validateRefundRequest(
           { amount: amount as number, method, reason },
@@ -929,7 +932,7 @@ const EcommerceRefundService = ({ strapi }: { strapi: Core.Strapi }) => {
           method,
           scope,
           amount,
-          currency: 'EUR',
+          currency: orderCurrency(state.order),
           reason,
           description,
           reference: method === 'MANUAL_TRANSFER' ? reference : null,

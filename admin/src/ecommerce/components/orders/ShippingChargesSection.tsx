@@ -4,7 +4,7 @@ import { useNotification } from '@strapi/strapi/admin';
 import { Button, Dialog, Flex, Typography } from '@strapi/design-system';
 import { getTranslation } from '../../../core/utils/getTranslation';
 import RemoveShippingLine from '../../usecases/orders/removeShippingLine';
-import { formatCents } from '../../utils/money';
+import { useFormatCents } from '../../hooks/useCurrency';
 import { apiErrorMessageId } from '../../utils/orderDetail';
 import { canEdit, shippingLineRows } from '../../utils/orderEditing';
 import { mintUuid } from '../../utils/variantDraft';
@@ -40,6 +40,7 @@ type ShippingModal =
 
 /** The order's shipping charges: recalculate, add, edit and remove them. */
 const ShippingChargesSection = ({ id, title, order, canManage, onEdited }: Props) => {
+  const formatCents = useFormatCents();
   const { formatMessage, locale } = useIntl();
   const { toggleNotification } = useNotification();
   const t = (key: string, values?: Record<string, any>) => formatMessage({ id: getTranslation(key) }, values);

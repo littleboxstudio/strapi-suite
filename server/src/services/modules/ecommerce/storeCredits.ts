@@ -5,6 +5,7 @@ import { EcommerceNotFoundError, EcommerceValidationError } from './errors';
 import { isUniqueViolation } from './dbErrors';
 import { MAX_MONEY_CENTS } from './domain/orders';
 import { generateStoreCreditCode, storeCreditUsable } from './domain/storeCredit';
+import { orderCurrency, storeCurrencyOf } from './domain/currency';
 
 const PAGE_SIZE = 50;
 const MAX_CODE_ATTEMPTS = 5;
@@ -49,6 +50,8 @@ export type ConsumeStoreCreditInput = {
   paymentId: number | null;
   operationKey: string;
   actor?: string;
+  /** The currency of the order it pays: a credit in another currency is refused. */
+  currency?: string;
 };
 
 export type RestoreStoreCreditInput = {
@@ -129,7 +132,7 @@ export const toStoreCreditView = (row: any): StoreCreditView => ({
   email: row.emailNormalized ?? null,
   initialAmount: num(row.initialAmount),
   balance: num(row.balance),
-  currency: row.currency ?? 'EUR',
+  currency: orderCurrency(row),
   expiresAt: row.expiresAt ? new Date(row.expiresAt).toISOString() : null,
   status: row.status ?? 'ACTIVE',
   sourceOrderId: idOf(row.sourceOrder),
@@ -218,6 +221,8 @@ const EcommerceStoreCreditService = ({ strapi }: { strapi: Core.Strapi }) => {
       actor: string | null;
       operationKey: string;
       replacesStoreCreditId?: number;
+      /** ISO 4217: the credit only ever pays orders in it. */
+      currency: string;
     },
     collector: { emit(e: any): void }
   ) => {
@@ -227,7 +232,7 @@ const EcommerceStoreCreditService = ({ strapi }: { strapi: Core.Strapi }) => {
       emailNormalized: p.emailNormalized,
       initialAmount: p.amount,
       balance: p.amount,
-      currency: 'EUR',
+      currency: p.currency,
       expiresAt: p.expiresAt,
       status: 'ACTIVE',
       sourceOrder: p.sourceOrderId,
@@ -290,6 +295,14 @@ const EcommerceStoreCreditService = ({ strapi }: { strapi: Core.Strapi }) => {
       .findOne({ where: { id: Number(input.customerId) }, select: ['id', 'emailNormalized'] });
     if (!customer || !customer.emailNormalized) throw invalid('customerId', 'customer_not_found');
 
+    // Issued from an order (a refund): the order's currency; otherwise the store's.
+    const sourceOrder = input.sourceOrderId
+      ? await strapi.db.query(u.order).findOne({ where: { id: input.sourceOrderId }, select: ['id', 'currency'] })
+      : null;
+    const currency = sourceOrder
+      ? orderCurrency(sourceOrder)
+      : storeCurrencyOf(await service('EcommerceSettingsService')?.getStoreSettings?.());
+
     const own = opts.collector ? null : events().collector();
     const collector = opts.collector ?? (own as Collector);
     const created = await strapi.db.transaction(() =>
@@ -304,6 +317,7 @@ const EcommerceStoreCreditService = ({ strapi }: { strapi: Core.Strapi }) => {
           sourceRefundId: input.sourceRefundId ?? null,
           actor: input.actor,
           operationKey,
+          currency,
         },
         collector
       )
@@ -336,9 +350,11 @@ const EcommerceStoreCreditService = ({ strapi }: { strapi: Core.Strapi }) => {
           balance: num(credit.balance),
           expiresAt: credit.expiresAt ?? null,
           emailNormalized: credit.emailNormalized ?? '',
+          currency: credit.currency ?? null,
         },
         input.email,
-        new Date()
+        new Date(),
+        input.currency
       );
       if ('code' in usable) throw invalid('code', usable.code);
 
@@ -407,6 +423,8 @@ const EcommerceStoreCreditService = ({ strapi }: { strapi: Core.Strapi }) => {
               actor: input.actor ?? null,
               operationKey,
               replacesStoreCreditId: credit.id,
+              // The value goes back in the currency it was spent in.
+              currency: orderCurrency(credit),
             },
             collector
           );

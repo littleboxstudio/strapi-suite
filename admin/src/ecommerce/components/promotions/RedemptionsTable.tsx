@@ -6,7 +6,7 @@ import config from '../../../core/config';
 import { getTranslation } from '../../../core/utils/getTranslation';
 import FetchPromotionRedemptions from '../../usecases/promotions/fetchPromotionRedemptions';
 import ListPagination from '../ListPagination';
-import { formatCents } from '../../utils/money';
+import { useFormatCents } from '../../hooks/useCurrency';
 import type { PromotionRedemption } from '../../promotionTypes';
 import { ToneBadge } from '../orders/StatusBadges';
 
@@ -14,6 +14,7 @@ const COLUMNS = ['order', 'customer', 'amount', 'status', 'date'] as const;
 
 /** Orders that used the promotion: order link, masked e-mail (link to the customer), amount, state, date. */
 const RedemptionsTable = ({ promotionId }: { promotionId: number }) => {
+  const formatCents = useFormatCents();
   const { formatMessage, formatDate, locale } = useIntl();
   const t = (id: string, values?: Record<string, any>) => formatMessage({ id: getTranslation(id) }, values);
   const base = `/plugins/${config.pluginId}/ecommerce`;

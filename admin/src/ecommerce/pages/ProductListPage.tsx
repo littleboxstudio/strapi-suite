@@ -27,7 +27,7 @@ import { getTranslation } from '../../core/utils/getTranslation';
 import FetchProducts from '../usecases/fetchProducts';
 import FetchEcommerceLocales from '../usecases/fetchEcommerceLocales';
 import EmptyProducts from '../illustrations/EmptyProducts';
-import { formatCents } from '../utils/money';
+import { useFormatCents } from '../hooks/useCurrency';
 import { pageWindow } from '../utils/pagination';
 import type { ProductListItem } from '../types';
 import { ToneBadge } from '../components/orders/StatusBadges';
@@ -38,6 +38,7 @@ const THUMBNAIL_SIZE = 36;
 type PageInfo = { page: number; pageCount: number };
 
 const ProductListPage = () => {
+  const formatCents = useFormatCents();
   const { formatMessage, locale: uiLocale } = useIntl();
   const navigate = useNavigate();
   const basePath = `/plugins/${config.pluginId}/ecommerce/products`;

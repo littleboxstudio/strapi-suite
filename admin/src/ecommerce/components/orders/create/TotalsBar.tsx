@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { useIntl } from 'react-intl';
 import { Box, Flex, Typography } from '@strapi/design-system';
 import { getTranslation } from '../../../../core/utils/getTranslation';
-import { formatCents } from '../../../utils/money';
+import { useFormatCents } from '../../../hooks/useCurrency';
 import type { CreateTotalsTile } from '../../../utils/orderForm';
 import { Tile, Tiles } from '../SummaryTiles';
 
@@ -35,6 +35,7 @@ const TOP_BAR = 60;
 const MARKER_OFFSET = -(24 + 12 + 1);
 
 const TotalsBar = ({ tiles, note }: Props) => {
+  const formatCents = useFormatCents();
   const { formatMessage, locale } = useIntl();
   // A 1px marker just above the bar: once it scrolls out of sight the bar is stuck, and it
   // shrinks (smaller labels, amounts and spacing) to take as little room as possible.

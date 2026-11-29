@@ -29,7 +29,7 @@ import CreatePromotionsSection from '../../components/orders/create/CreatePromot
 import SectionError from '../../components/orders/create/SectionError';
 import { extractFieldErrors } from '../../utils/productForm';
 import { mintUuid } from '../../utils/variantDraft';
-import { formatCents } from '../../utils/money';
+import { useFormatCents } from '../../hooks/useCurrency';
 import { pickupErrorId } from '../../utils/pickupPoints';
 import { useOrderPermissions } from '../../hooks/useOrderPermissions';
 import {
@@ -156,6 +156,7 @@ const scrollAncestorsToTop = (node: HTMLElement | null) => {
 };
 
 const OrderCreatePage = () => {
+  const formatCents = useFormatCents();
   const { formatMessage, locale: uiLocale } = useIntl();
   const navigate = useNavigate();
   const { toggleNotification } = useNotification();

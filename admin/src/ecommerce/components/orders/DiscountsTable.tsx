@@ -2,7 +2,7 @@ import type { ReactNode } from 'react';
 import { useIntl } from 'react-intl';
 import { Flex, Table, Tbody, Td, Th, Thead, Tr, Typography } from '@strapi/design-system';
 import { getTranslation } from '../../../core/utils/getTranslation';
-import { formatCents } from '../../utils/money';
+import { useFormatCents } from '../../hooks/useCurrency';
 import type { PromotionRow } from '../../utils/orderDetail';
 import type { ManualLineDiscountRow } from '../../utils/orderEditing';
 import { describeBenefit } from '../../utils/promotionForm';
@@ -45,6 +45,7 @@ type Props = {
  * benefit, the manual discounts ("Manual" rows), the manual line discounts and the total.
  */
 const DiscountsTable = ({ rows, manualRows, lineRows, total, showActions, rowAction, showTotal = true }: Props) => {
+  const formatCents = useFormatCents();
   const { formatMessage, locale: uiLocale } = useIntl();
   const t = (id: string, values?: Record<string, any>) =>
     formatMessage({ id: getTranslation(id) }, values);

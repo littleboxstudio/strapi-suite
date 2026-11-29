@@ -8,6 +8,7 @@ import type { CarrierAdapter, CarrierCallOptions } from './providers/carriers/ty
 import type { ManualMethod, StoreSettings } from './settings';
 import { orderWeightGrams, priceForWeight } from './domain/shippingRates';
 import { marketOf, storefrontMarkets, type StorefrontMarkets } from './domain/markets';
+import { storeCurrencyOf } from './domain/currency';
 import { DPD_SERVICE_IDS, dpdServedMarkets, readDpdServices } from './domain/dpdServices';
 import type { DpdServiceId } from './domain/dpdServices';
 import { DPD_PORTUGAL_ID } from './providers/definitions/dpd-portugal';
@@ -283,9 +284,13 @@ const EcommerceShippingService = ({ strapi }: { strapi: Core.Strapi }) => {
     quote,
     shippableMarkets,
     /** The storefront's destinations (GET /markets): markets, countries named in `locale`. */
-    async storefrontMarkets(locale: string): Promise<StorefrontMarkets> {
+    /** The store markets and countries, plus the store currency (the storefront prices' one). */
+    async storefrontMarkets(locale: string): Promise<StorefrontMarkets & { currency: string }> {
       const store = await settings().getStoreSettings();
-      return storefrontMarkets(store.markets ?? [], new Set(await shippableMarkets()), locale);
+      return {
+        ...storefrontMarkets(store.markets ?? [], new Set(await shippableMarkets()), locale),
+        currency: storeCurrencyOf(store),
+      };
     },
     /**
      * The adapter and runtime of an active carrier. With `forShipment` (spec 7) an inactive DPD

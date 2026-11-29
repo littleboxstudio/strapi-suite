@@ -276,9 +276,11 @@ describe('EcommerceCustomerService', () => {
     const all = await service.listOrders(1, {});
     expect(all.results.map((r) => r.reference)).toEqual([1002, 1001]);
     expect(all.results[0]).toEqual({
-      id: 2, reference: 1002, createdAt: expect.any(String), total: 2002,
+      id: 2, reference: 1002, createdAt: expect.any(String), total: 2002, currency: 'EUR',
       orderStatus: 'OPEN', paymentStatus: 'PAID', fulfillmentStatus: 'UNFULFILLED',
     });
+    tables[UIDS.order][1].currency = 'USD';
+    expect((await service.listOrders(1, {})).results[0].currency).toBe('USD');
     expect((await service.listOrders(1, { search: '#1001' })).results.map((r) => r.id)).toEqual([1]);
     expect((await service.listOrders(1, { search: '1001' })).results.map((r) => r.id)).toEqual([1]);
     expect((await service.listOrders(1, { search: '1003' })).results).toHaveLength(0);

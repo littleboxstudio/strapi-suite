@@ -13,6 +13,8 @@ import {
   Typography,
 } from '@strapi/design-system';
 import { Trash } from '@strapi/icons';
+import { currencySymbol } from '../../utils/money';
+import { useCurrency } from '../../hooks/useCurrency';
 import { getTranslation } from '../../../core/utils/getTranslation';
 import EmptyNote from '../orders/EmptyNote';
 import MarkedSentence from '../promotions/MarkedSentence';
@@ -52,8 +54,10 @@ type Props = {
  * value with a picker for category and tag) and the plain-words sentence.
  */
 const CollectionConditionsEditor = ({ match, conditions, onChange, errors, options, labels, disabled }: Props) => {
-  const { formatMessage } = useIntl();
-  const t = (id: string, values?: Record<string, any>) => formatMessage({ id: getTranslation(id) }, values);
+  const { formatMessage, locale } = useIntl();
+  const currency = useCurrency();
+  const t = (id: string, values?: Record<string, any>) =>
+    formatMessage({ id: getTranslation(id) }, { currency: currencySymbol(currency, locale), ...values });
   const p = 'ecommerce.organization.collection.conditions';
   const D = 'ecommerce.organization.collection.describe';
 
@@ -107,7 +111,7 @@ const CollectionConditionsEditor = ({ match, conditions, onChange, errors, optio
           value={c.value}
           disabled={disabled}
           inputMode={money ? 'decimal' : c.field === 'INVENTORY' ? 'numeric' : 'text'}
-          endAction={money ? <Typography textColor="neutral600">€</Typography> : undefined}
+          endAction={money ? <Typography textColor="neutral600">{currencySymbol(currency, locale)}</Typography> : undefined}
           onChange={(e: any) => set(e.target.value)}
         />
         <Field.Error />

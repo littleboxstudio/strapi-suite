@@ -13,6 +13,8 @@ import {
   Typography,
 } from '@strapi/design-system';
 import { getTranslation } from '../../../core/utils/getTranslation';
+import { useCurrency } from '../../hooks/useCurrency';
+import { currencySymbol } from '../../utils/money';
 import TargetPicker from './TargetPicker';
 import MarkedSentence from './MarkedSentence';
 import {
@@ -65,9 +67,11 @@ const BenefitEditor = ({
   disabled,
   readOnly,
 }: Props) => {
-  const { formatMessage } = useIntl();
+  const { formatMessage, locale } = useIntl();
+  const currency = useCurrency();
+  // "Amount ({currency})": labels naming the store currency get its sign.
   const t = (id: string, values?: Record<string, any>) =>
-    formatMessage({ id: getTranslation(id) }, values);
+    formatMessage({ id: getTranslation(id) }, { currency: currencySymbol(currency, locale), ...values });
   const p = 'ecommerce.promotions.form.benefits';
   const base = `benefits.${index}`;
   const errorText = (code: string | undefined) =>

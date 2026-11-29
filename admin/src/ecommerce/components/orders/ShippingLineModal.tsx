@@ -8,7 +8,8 @@ import FetchShippingOptionsForUnits from '../../usecases/orders/fetchShippingOpt
 import ShippingReviewSummary from './ShippingReviewSummary';
 import EditShippingLine from '../../usecases/orders/editShippingLine';
 import AddShippingLine from '../../usecases/orders/addShippingLine';
-import { formatAmountInput, formatCents } from '../../utils/money';
+import { formatAmountInput } from '../../utils/money';
+import { useFormatCents } from '../../hooks/useCurrency';
 import {
   currentShippingMethod,
   defaultShippingOptionKey,
@@ -88,6 +89,7 @@ const errorMap = (errors: FieldError[]): Partial<Record<ErrorKey, string>> => {
  * mints one operationId.
  */
 const ShippingLineModal = ({ order, mode, line, onClose, onSaved, recalculation }: Props) => {
+  const formatCents = useFormatCents();
   const { formatMessage, locale } = useIntl();
   const { toggleNotification } = useNotification();
   const t = (id: string, values?: Record<string, any>) => formatMessage({ id: getTranslation(id) }, values);

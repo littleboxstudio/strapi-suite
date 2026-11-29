@@ -260,7 +260,8 @@ export type PublicQuote = {
   unavailableGifts: PublicUnavailableGift[];
   totals: QuoteSource['totals'];
   taxes: VatRow[];
-  currency: 'EUR';
+  /** ISO 4217: the store currency (cart) or the order's own. */
+  currency: string;
   shippingOptions: PublicShippingOption[] | null;
   selectedShipping: PublicShippingOption | null;
 };
@@ -274,6 +275,8 @@ export const toPublicQuote = (
     defaultLocale: string;
     enteredCodes: string[];
     shippingOptions: PublicShippingOption[] | null;
+    /** The store currency. */
+    currency: string;
   }
 ): PublicQuote => {
   const entered = new Set(ctx.enteredCodes.map(normalizeCode));
@@ -348,7 +351,7 @@ export const toPublicQuote = (
         shippingTax,
       })
     ),
-    currency: 'EUR',
+    currency: ctx.currency,
     shippingOptions: ctx.shippingOptions,
     selectedShipping: q.shippingOption ? toPublicShippingOption(q.shippingOption) : null,
   };
@@ -378,6 +381,8 @@ export type OrderStatusSource = {
   reference: number;
   createdAt: string | null;
   locale: string;
+  /** The currency the order was made in. */
+  currency: string;
   orderStatus: string;
   paymentStatus: string;
   totals: {
@@ -410,7 +415,8 @@ export type PublicOrderStatus = {
   orderStatus: string;
   paymentStatus: string;
   paymentResult: PaymentResult;
-  currency: 'EUR';
+  /** ISO 4217: the store currency (cart) or the order's own. */
+  currency: string;
   totals: {
     itemsOriginal: number;
     productDiscount: number;
@@ -453,7 +459,7 @@ export const toPublicOrderStatus = (
       due: view.summary.due,
       hasPendingStripePayment: ctx.hasPendingStripePayment,
     }),
-    currency: 'EUR',
+    currency: view.currency,
     totals: {
       itemsOriginal: view.totals.itemsOriginal,
       productDiscount: view.totals.productDiscount,

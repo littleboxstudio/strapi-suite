@@ -26,7 +26,7 @@ import { getTranslation } from '../../../core/utils/getTranslation';
 import { InputTd } from '../InputTd';
 import RegisterReturn from '../../usecases/orders/registerReturn';
 import PreviewReturn from '../../usecases/orders/previewReturn';
-import { formatCents } from '../../utils/money';
+import { useFormatCents } from '../../hooks/useCurrency';
 import { apiErrorMessageId, lineDiscountLabel } from '../../utils/orderDetail';
 import { extractFieldErrors } from '../../utils/productForm';
 import { mintUuid } from '../../utils/variantDraft';
@@ -63,6 +63,7 @@ const RETURN_PATHS: Record<string, string> = { lines: 'lines', reason: 'reason',
  * Mount it only while open: each opening mints a new idempotency key.
  */
 const RegisterReturnModal = ({ order, canRefund, onClose, onRefundNow }: Props) => {
+  const formatCents = useFormatCents();
   const { formatMessage, locale: uiLocale } = useIntl();
   const { toggleNotification } = useNotification();
   const t = (id: string, values?: Record<string, any>) => formatMessage({ id: getTranslation(id) }, values);

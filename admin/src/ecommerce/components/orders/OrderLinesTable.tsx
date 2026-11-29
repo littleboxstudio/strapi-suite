@@ -13,7 +13,7 @@ import {
   VisuallyHidden,
 } from '@strapi/design-system';
 import { getTranslation } from '../../../core/utils/getTranslation';
-import { formatCents } from '../../utils/money';
+import { useFormatCents } from '../../hooks/useCurrency';
 import {
   formatShippedProgress,
   lineDiscountLabel,
@@ -55,6 +55,7 @@ type Props = {
  * INVOICED refunds (why nothing more can ship).
  */
 const OrderLinesTable = ({ lines, promotions = [], locales = { locale: '' } }: Props) => {
+  const formatCents = useFormatCents();
   const { formatMessage, locale: uiLocale } = useIntl();
   const t = (id: string, values?: Record<string, any>) =>
     formatMessage({ id: getTranslation(id) }, values);

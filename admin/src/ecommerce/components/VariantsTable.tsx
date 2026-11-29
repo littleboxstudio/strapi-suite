@@ -18,7 +18,8 @@ import ConfirmModal from '../../components/ConfirmModal';
 import { NoticeModal } from './NoticeModal';
 import { getTranslation } from '../../core/utils/getTranslation';
 import EmptyVariants from '../illustrations/EmptyVariants';
-import { formatCents } from '../utils/money';
+import { currencySymbol } from '../utils/money';
+import { useCurrency, useFormatCents } from '../hooks/useCurrency';
 import { hasErrorsUnder, type ErrorMap, type FormOption, type FormVariant } from '../utils/productForm';
 import ListPagination from './ListPagination';
 import { firstErrorPage } from '../utils/productOptions';
@@ -57,9 +58,12 @@ const VariantsTable = ({
   onRemove,
   disabled = false,
 }: Props) => {
+  const formatCents = useFormatCents();
   const { formatMessage, locale: uiLocale } = useIntl();
+  const currency = useCurrency();
+  // "Price ({currency})": every label naming the store currency gets its sign.
   const t = (id: string, values?: Record<string, any>) =>
-    formatMessage({ id: getTranslation(id) }, values);
+    formatMessage({ id: getTranslation(id) }, { currency: currencySymbol(currency, uiLocale), ...values });
   const [confirmIndex, setConfirmIndex] = useState<number | null>(null);
   /** A saved variant that is in some order: it can only be deactivated. */
   const [blockedOpen, setBlockedOpen] = useState(false);

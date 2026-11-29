@@ -5,7 +5,7 @@ import { Button, Dialog, Flex, Modal, Typography } from '@strapi/design-system';
 import { getTranslation } from '../../../core/utils/getTranslation';
 import PreviewOrderLines from '../../usecases/orders/previewOrderLines';
 import ApplyOrderLines from '../../usecases/orders/applyOrderLines';
-import { formatCents } from '../../utils/money';
+import { useFormatCents } from '../../hooks/useCurrency';
 import {
   addModifyLine,
   buildLinesInput,
@@ -42,6 +42,7 @@ type Props = {
  * mints one operationId, so a retried save is applied once.
  */
 const OrderProductsModal = ({ order, onClose, onSaved }: Props) => {
+  const formatCents = useFormatCents();
   const { formatMessage, locale: uiLocale } = useIntl();
   const { toggleNotification } = useNotification();
   const t = (id: string, values?: Record<string, any>) =>

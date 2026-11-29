@@ -27,6 +27,13 @@ export default [
   // (hasPermissions with several actions requires all of them).
   route('GET', '/locales', 'getLocales', read),
   route('GET', '/store', 'getStore', read),
+  // The store currency alone: every e-commerce page formats money, whatever its permission.
+  {
+    method: 'GET',
+    path: '/admin/ecommerce/settings/currency',
+    handler: 'EcommerceSettingsController.getCurrency',
+    config: { policies: ['admin::isAuthenticatedAdmin'], middlewares: [MIDDLEWARE] },
+  },
   route('PUT', '/store', 'updateStore', manage),
   route('POST', '/store/logo', 'uploadStoreLogo', manage),
   route('DELETE', '/store/logo', 'removeStoreLogo', manage),

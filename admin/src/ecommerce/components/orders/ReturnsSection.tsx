@@ -3,7 +3,7 @@ import { useIntl } from 'react-intl';
 import { Flex, Table, Tbody, Td, Th, Thead, Tr, Typography } from '@strapi/design-system';
 import { getTranslation } from '../../../core/utils/getTranslation';
 import EmptyNote from './EmptyNote';
-import { formatCents } from '../../utils/money';
+import { useFormatCents } from '../../hooks/useCurrency';
 import type { ReturnView } from '../../orderTypes';
 import OrderSection from './OrderSection';
 
@@ -20,6 +20,7 @@ const ReturnsSection = ({
   /** The section's buttons (Register return), top right. */
   actions?: ReactNode;
 }) => {
+  const formatCents = useFormatCents();
   const { formatMessage, formatDate, locale: uiLocale } = useIntl();
   const t = (id: string, values?: Record<string, any>) => formatMessage({ id: getTranslation(id) }, values);
   const money = (cents: number) => formatCents(cents, uiLocale);

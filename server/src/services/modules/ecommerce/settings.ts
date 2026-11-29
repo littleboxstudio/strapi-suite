@@ -51,6 +51,7 @@ import {
   servedStores,
 } from './domain/storePickup';
 import type { StoreLogoFile } from './images';
+import { DEFAULT_CURRENCY, isSupportedCurrency } from './domain/currency';
 
 const AREA = 'settings';
 const RUNTIME_TTL_MS = 60_000;
@@ -95,6 +96,11 @@ export type StoreSettings = {
   checkoutSessionTtlHours: number;
   /** Who may buy: guests only (default), registered customers only, or both. */
   customerAccountsMode: CustomerAccountsMode;
+  /**
+   * ISO 4217 code of the store currency (`SUPPORTED_CURRENCIES`). New orders are made in it; amounts
+   * are never converted when it changes, and it cannot change while something is pending.
+   */
+  currency: string;
 };
 
 export const STORE_SETTINGS_DEFAULTS: StoreSettings = {
@@ -108,6 +114,7 @@ export const STORE_SETTINGS_DEFAULTS: StoreSettings = {
   storefrontApiTokenId: null,
   checkoutSessionTtlHours: 168,
   customerAccountsMode: 'GUEST_ONLY',
+  currency: DEFAULT_CURRENCY,
 };
 
 /** The storefront (BFF) API token as the admin sees it: never its value. */
@@ -274,6 +281,11 @@ function normalizeStorePatch(patch: Record<string, unknown>): {
     if (typeof v !== 'number' || !Number.isInteger(v) || v < 1 || v > 720)
       errors.push({ path: 'checkoutSessionTtlHours', code: 'invalid_number' });
     else values.checkoutSessionTtlHours = v;
+  }
+  if (has('currency')) {
+    const v = patch.currency;
+    if (!isSupportedCurrency(v)) errors.push({ path: 'currency', code: 'invalid_currency' });
+    else values.currency = v;
   }
   if (has('customerAccountsMode')) {
     const v = patch.customerAccountsMode;
@@ -528,6 +540,7 @@ const EcommerceSettingsService = ({ strapi }: { strapi: Core.Strapi }) => {
     }
     if (!CUSTOMER_ACCOUNTS_MODES.includes(settings.customerAccountsMode as CustomerAccountsMode))
       settings.customerAccountsMode = STORE_SETTINGS_DEFAULTS.customerAccountsMode;
+    if (!isSupportedCurrency(settings.currency)) settings.currency = STORE_SETTINGS_DEFAULTS.currency;
     return settings as StoreSettings;
   };
 
@@ -547,6 +560,40 @@ const EcommerceSettingsService = ({ strapi }: { strapi: Core.Strapi }) => {
       }
     });
     return changedFields;
+  };
+
+  /**
+   * What stops the store currency from changing (amounts are never converted): unpaid orders
+   * (and orders owing a refund), refunds in progress, and store credit with a balance left.
+   */
+  const currencyLocks = async (): Promise<ValidationIssue[]> => {
+    const u = uids() as any;
+    const now = new Date().toISOString();
+    const counts: [string, number][] = [
+      [
+        'CURRENCY_LOCKED_ORDERS',
+        await strapi.db.query(u.order).count({
+          where: { orderStatus: 'OPEN', paymentStatus: { $in: ['PENDING', 'PARTIALLY_PAID', 'REFUND_DUE'] } },
+        }),
+      ],
+      [
+        'CURRENCY_LOCKED_REFUNDS',
+        await strapi.db.query(u.refund).count({ where: { status: { $in: ['PENDING', 'PROCESSING'] } } }),
+      ],
+      [
+        'CURRENCY_LOCKED_STORE_CREDITS',
+        await strapi.db.query(u.storeCredit).count({
+          where: {
+            status: 'ACTIVE',
+            balance: { $gt: 0 },
+            $or: [{ expiresAt: { $null: true } }, { expiresAt: { $gt: now } }],
+          },
+        }),
+      ],
+    ];
+    return counts
+      .filter(([, n]) => n > 0)
+      .map(([code, n]) => ({ path: 'currency', code, detail: String(n) }));
   };
 
   const auditStoreUpdate = (changedFields: string[], userId?: string | number) =>
@@ -969,6 +1016,11 @@ const EcommerceSettingsService = ({ strapi }: { strapi: Core.Strapi }) => {
           }
           if (inUse.length) throw new EcommerceValidationError('Invalid settings', inUse);
         }
+      }
+
+      if (values.currency && values.currency !== (await getStoreSettings()).currency) {
+        const locks = await currencyLocks();
+        if (locks.length) throw new EcommerceValidationError('Invalid settings', locks);
       }
 
       if ('customerAccountsMode' in values || 'storefrontUrl' in values) {

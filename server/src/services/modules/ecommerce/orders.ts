@@ -135,6 +135,7 @@ import {
   type CatalogVariant,
   type ShippingLineInput,
 } from './orderPricingHelpers';
+import { orderCurrency, storeCurrencyOf } from './domain/currency';
 
 export type { Address } from './domain/orders';
 
@@ -320,6 +321,8 @@ export type OrderView = {
    */
   nextPickupPoint: OrderPickupPoint | null;
   notes: string | null;
+  /** ISO 4217 code the order was made in: every amount of it (payments, refunds…) is in it. */
+  currency: string;
   totals: {
     itemsOriginal: number;
     productDiscount: number;
@@ -858,6 +861,7 @@ const EcommerceOrderService = ({ strapi }: { strapi: Core.Strapi }) => {
         ? (input.customerId as number)
         : undefined;
     return {
+      currency: storeCurrencyOf(store),
       customer,
       customerId,
       shippingAddress,
@@ -1143,7 +1147,7 @@ const EcommerceOrderService = ({ strapi }: { strapi: Core.Strapi }) => {
             customerSnapshot: { ...v.customer },
             shippingAddress: v.shippingAddress,
             billingAddress: v.billingAddress,
-            currency: 'EUR',
+            currency: v.currency,
             itemsOriginal: totals.itemsOriginal,
             productDiscount: totals.productDiscount,
             subtotal: totals.subtotal,
@@ -1412,6 +1416,7 @@ const EcommerceOrderService = ({ strapi }: { strapi: Core.Strapi }) => {
         paymentStatus: o.paymentStatus,
         fulfillmentStatus: o.fulfillmentStatus,
         total: o.total,
+        currency: orderCurrency(o),
         createdAt: o.createdAt,
         customerName: [o.customerSnapshot?.firstName, o.customerSnapshot?.lastName]
           .filter(Boolean)
@@ -1853,6 +1858,7 @@ const EcommerceOrderService = ({ strapi }: { strapi: Core.Strapi }) => {
       pickupPoint: isRecord(order.pickupPoint) ? (order.pickupPoint as OrderPickupPoint) : null,
       nextPickupPoint: nextPickupPoint(order),
       notes: order.notes ?? null,
+      currency: orderCurrency(order),
       totals: {
         itemsOriginal: num(order.itemsOriginal),
         productDiscount: num(order.productDiscount),
@@ -1870,7 +1876,7 @@ const EcommerceOrderService = ({ strapi }: { strapi: Core.Strapi }) => {
         method: p.method,
         status: p.status,
         amount: num(p.amount),
-        currency: p.currency ?? 'EUR',
+        currency: orderCurrency(p),
         reference: paymentReferenceOf(p),
         storeCreditId: storeCreditIdOf(p),
         externalId: p.externalId ?? null,

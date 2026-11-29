@@ -19,7 +19,7 @@ import QuantityInput from './QuantityInput';
 import DiscountPercentInput from './DiscountPercentInput';
 import { FIT_CELL, PRODUCT_CELL } from './lineCells';
 import { getTranslation } from '../../../core/utils/getTranslation';
-import { formatCents } from '../../utils/money';
+import { useFormatCents } from '../../hooks/useCurrency';
 import {
   modifyLineBelowShipped,
   modifyLineQuantityEditable,
@@ -57,6 +57,7 @@ const ModifyLinesEditor = ({
   discountErrorFor,
   disabled,
 }: Props) => {
+  const formatCents = useFormatCents();
   const { formatMessage, locale: uiLocale } = useIntl();
   const t = (id: string, values?: Record<string, any>) =>
     formatMessage({ id: getTranslation(id) }, values);

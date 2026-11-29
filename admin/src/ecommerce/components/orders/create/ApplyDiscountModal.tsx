@@ -18,7 +18,7 @@ import {
 import { getTranslation } from '../../../../core/utils/getTranslation';
 import FetchApplicablePromotions from '../../../usecases/orders/fetchApplicablePromotions';
 import { extractFieldErrors } from '../../../utils/productForm';
-import { formatCents } from '../../../utils/money';
+import { useFormatCents } from '../../../hooks/useCurrency';
 import {
   apiErrorMessageId,
   promotionDisplayName,
@@ -61,6 +61,7 @@ const WRAP = { whiteSpace: 'normal', overflowWrap: 'anywhere' } as const;
  * applied (nothing is applied by itself).
  */
 const ApplyDiscountModal = ({ input, selected, known, locales, onClose, onConfirm }: Props) => {
+  const formatCents = useFormatCents();
   const { formatMessage, locale } = useIntl();
   const t = (id: string, values?: Record<string, any>) =>
     formatMessage({ id: getTranslation(id) }, values);

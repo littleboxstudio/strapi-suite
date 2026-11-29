@@ -16,6 +16,7 @@ import {
   Typography,
 } from '@strapi/design-system';
 import { WarningCircle } from '@strapi/icons';
+import ConfirmModal from '../../../components/ConfirmModal';
 import { StoreLogoField } from '../../components/settings/StoreLogoField';
 import { MarketsTable } from '../../components/settings/MarketsTable';
 import { ModuleStatusSection } from '../../components/settings/ModuleStatusSection';
@@ -26,8 +27,11 @@ import FetchStoreSettings from '../../usecases/settings/fetchStoreSettings';
 import FetchIntegrations from '../../usecases/settings/fetchIntegrations';
 import UpdateStoreSettings from '../../usecases/settings/updateStoreSettings';
 import { extractFieldErrors } from '../../utils/productForm';
+import { useStoreCurrency } from '../../hooks/useCurrency';
 import {
   buildStoreSettingsInput,
+  currencyLocks,
+  currencyOptions,
   extractErrorCode,
   isValidHexColor,
   marketInUseNames,
@@ -46,7 +50,7 @@ import type {
 
 type TextField = Exclude<
   keyof StoreForm,
-  'markets' | 'timezone' | 'customerAccountsMode' | 'checkoutSessionTtlHours'
+  'markets' | 'timezone' | 'customerAccountsMode' | 'checkoutSessionTtlHours' | 'currency'
 >;
 
 const ACCOUNT_MODES: CustomerAccountsMode[] = ['GUEST_ONLY', 'REGISTERED_ONLY', 'BOTH'];
@@ -130,10 +134,18 @@ const GeneralSettings = ({ readOnly }: { readOnly: boolean }) => {
   const [logo, setLogo] = useState<StoreSettings['logo']>(null);
   /** Shipping methods and carriers named by a `MARKET_IN_USE` error, shown in the Markets field. */
   const [marketUsers, setMarketUsers] = useState<string[]>([]);
+  /** The saved currency: changing it asks first (amounts are never converted). */
+  const [savedCurrency, setSavedCurrency] = useState<string | null>(null);
+  const [confirmCurrency, setConfirmCurrency] = useState(false);
+  /** What stops the currency from changing (`CURRENCY_LOCKED_*`), shown under the field. */
+  const [locks, setLocks] = useState<ReturnType<typeof currencyLocks>>([]);
+  const [moloniActive, setMoloniActive] = useState(false);
+  const storeCurrency = useStoreCurrency();
 
   const islandsName = t('ecommerce.settings.markets.names.PT-ISL');
   const countries = useMemo(() => marketOptions(locale, islandsName), [locale, islandsName]);
   const timezones = useMemo(() => timezoneOptions(form?.timezone ?? ''), [form?.timezone]);
+  const currencies = useMemo(() => currencyOptions(locale), [locale]);
 
   useEffect(() => {
     let cancelled = false;
@@ -148,11 +160,13 @@ const GeneralSettings = ({ readOnly }: { readOnly: boolean }) => {
         return;
       }
       setForm(storeFormFromSettings(store.value));
+      setSavedCurrency(storeFormFromSettings(store.value).currency);
       setLogo(store.value.logo);
       setReadiness(store.value.accountsReadiness ?? null);
       // Every integration carries the same flag; without the list, assume the key is there.
       if (integrations.status === 'fulfilled' && integrations.value.length > 0) {
         setKeyConfigured(integrations.value[0].encryptionKeyConfigured);
+        setMoloniActive(integrations.value.some((i) => i.id === 'moloni' && i.active));
       }
     })();
     return () => {
@@ -190,23 +204,32 @@ const GeneralSettings = ({ readOnly }: { readOnly: boolean }) => {
   const showErrors = (list: SettingsFieldError[]) => {
     setErrors(toErrorMap(list));
     setMarketUsers(marketInUseNames(list));
+    setLocks(currencyLocks(list));
     toggleNotification({ type: 'warning', message: t('ecommerce.settings.errors.fix') });
   };
 
-  const save = async () => {
+  const save = async (currencyConfirmed = false) => {
     if (saving || readOnly) return;
     const local = validateStoreForm(form);
     if (local.length) {
       showErrors(local);
       return;
     }
+    if (!currencyConfirmed && savedCurrency !== null && form.currency !== savedCurrency) {
+      setConfirmCurrency(true);
+      return;
+    }
+    setConfirmCurrency(false);
     setSaving(true);
     try {
       const saved = await new UpdateStoreSettings().execute(buildStoreSettingsInput(form));
       setForm(storeFormFromSettings(saved));
+      setSavedCurrency(storeFormFromSettings(saved).currency);
+      storeCurrency.setCurrency(storeFormFromSettings(saved).currency);
       setLogo(saved.logo);
       setReadiness(saved.accountsReadiness ?? readiness);
       setErrors({});
+      setLocks([]);
       toggleNotification({ type: 'success', message: t('ecommerce.settings.saved') });
     } catch (err) {
       const fieldErrors = extractFieldErrors(err);
@@ -308,6 +331,40 @@ const GeneralSettings = ({ readOnly }: { readOnly: boolean }) => {
             </Field.Root>
           </Grid.Item>
           <Grid.Item col={6} s={12} direction="column" alignItems="stretch">
+            <Field.Root
+              name="currency"
+              required
+              error={
+                locks.length
+                  ? [
+                      t('ecommerce.settings.store.currency.locked'),
+                      ...locks.map((l) => t(`ecommerce.settings.errors.${l.code}`, { count: l.count })),
+                    ].join(' ')
+                  : errorText('currency')
+              }
+              hint={t('ecommerce.settings.store.currency.hint')}
+            >
+              <Field.Label>{t('ecommerce.settings.store.currency')}</Field.Label>
+              <SingleSelect
+                value={form.currency}
+                disabled={readOnly}
+                hasError={!!errors.currency || locks.length > 0}
+                onChange={(value: string | number) => {
+                  setLocks([]);
+                  update('currency', String(value));
+                }}
+              >
+                {currencies.map((c) => (
+                  <SingleSelectOption key={c.code} value={c.code}>
+                    {`${c.name} (${c.code})`}
+                  </SingleSelectOption>
+                ))}
+              </SingleSelect>
+              <Field.Error />
+              <Field.Hint />
+            </Field.Root>
+          </Grid.Item>
+          <Grid.Item col={6} s={12} direction="column" alignItems="stretch">
             {textField('supportEmail', {
               type: 'email',
               placeholder: 'support@example.com',
@@ -332,7 +389,7 @@ const GeneralSettings = ({ readOnly }: { readOnly: boolean }) => {
               ),
             })}
           </Grid.Item>
-          <Grid.Item col={12} direction="column" alignItems="stretch">
+          <Grid.Item col={6} s={12} direction="column" alignItems="stretch">
             {textField('storefrontUrl', {
               placeholder: 'https://shop.example.com',
               hint: t('ecommerce.settings.store.storefrontUrl.hint'),
@@ -414,9 +471,37 @@ const GeneralSettings = ({ readOnly }: { readOnly: boolean }) => {
         </Grid.Root>
       </Section>
 
+      <ConfirmModal
+        open={confirmCurrency}
+        title={t('ecommerce.settings.store.currency.confirm.title')}
+        text={
+          <Flex direction="column" gap={3}>
+            <Typography>
+              {t('ecommerce.settings.store.currency.confirm.text', {
+                from: savedCurrency ?? '',
+                to: form.currency,
+              })}
+            </Typography>
+            {moloniActive && form.currency !== 'EUR' && (
+              <Box padding={3} background="warning100" hasRadius>
+                <Typography variant="omega" textColor="warning700">
+                  {t('ecommerce.settings.store.currency.confirm.moloni')}
+                </Typography>
+              </Box>
+            )}
+          </Flex>
+        }
+        confirm={{
+          variant: 'danger-light',
+          button: t('ecommerce.settings.store.currency.confirm.button'),
+          action: () => save(true),
+        }}
+        cancel={{ button: t('ecommerce.settings.store.currency.confirm.cancel'), action: () => setConfirmCurrency(false) }}
+      />
+
       {!readOnly && (
         <HeaderActions>
-          <Button variant="secondary" onClick={save} loading={saving}>
+          <Button variant="secondary" onClick={() => save()} loading={saving}>
             {t('ecommerce.settings.save')}
           </Button>
         </HeaderActions>

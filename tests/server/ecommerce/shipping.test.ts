@@ -16,11 +16,17 @@ const RUNTIME = { config: { markets: ['PT'] }, secrets: {}, active: true };
 
 let lastWarn: ReturnType<typeof vi.fn>;
 function setup(
-  opts: { carriers?: string[]; methods?: any[]; countries?: string[]; runtime?: (id: string) => any } = {}
+  opts: {
+    carriers?: string[];
+    methods?: any[];
+    countries?: string[];
+    currency?: string;
+    runtime?: (id: string) => any;
+  } = {}
 ) {
   const settings = {
     listManualMethods: async () => opts.methods ?? [],
-    getStoreSettings: async () => ({ markets: opts.countries ?? ['PT', 'ES', 'FR'] }),
+    getStoreSettings: async () => ({ markets: opts.countries ?? ['PT', 'ES', 'FR'], currency: opts.currency }),
     getActiveProviders: async () => opts.carriers ?? ['manual'],
     getRuntime: async (id: string) => (opts.runtime ? opts.runtime(id) : RUNTIME),
   };
@@ -483,6 +489,12 @@ describe('storefrontMarkets', () => {
         { code: 'PT-ISL', country: 'PT', shipping: false },
         { code: 'ES', country: 'ES', shipping: false },
       ],
+      currency: 'EUR',
     });
+  });
+
+  it('says the store currency, the one the storefront prices are in', async () => {
+    const s = setup({ countries: ['PT'], currency: 'GBP' });
+    expect((await s.storefrontMarkets('en')).currency).toBe('GBP');
   });
 });

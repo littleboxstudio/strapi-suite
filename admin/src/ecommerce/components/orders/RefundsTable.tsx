@@ -26,7 +26,7 @@ import MarkRefundFailed from '../../usecases/orders/markRefundFailed';
 import RemoveRefund from '../../usecases/orders/removeRefund';
 import { openInvoicePdf } from '../../utils/openInvoicePdf';
 import { giftOrderLineIds, refundItemRows, refundRowActions } from '../../utils/refundCreditNote';
-import { formatCents } from '../../utils/money';
+import { useFormatCents } from '../../hooks/useCurrency';
 import { actorLabel, apiErrorMessageId } from '../../utils/orderDetail';
 import { MAX_LONG_TEXT, isRefreshableStripeRefund, isStuckStripeRefund } from '../../utils/refundForm';
 import type { InvoiceView, OrderRefund, RefundView } from '../../orderTypes';
@@ -83,6 +83,7 @@ const RefundsTable = ({
   orderLines = [],
   onChanged,
 }: Props) => {
+  const formatCents = useFormatCents();
   const giftLineIds = giftOrderLineIds(orderLines);
   const { formatMessage, formatDate, locale: uiLocale } = useIntl();
   const { toggleNotification } = useNotification();

@@ -38,7 +38,7 @@ import RecalculateCollection from '../../usecases/organization/recalculateCollec
 import FetchCategoryTree from '../../usecases/organization/fetchCategoryTree';
 import FetchTags from '../../usecases/organization/fetchTags';
 import { parentOptions } from '../../utils/categoryTree';
-import { formatCents } from '../../utils/money';
+import { useFormatCents } from '../../hooks/useCurrency';
 import {
   buildCollectionInput,
   collectionFormFromDetail,
@@ -103,6 +103,7 @@ const withText = (tr: CollectionTextForm, field: keyof CollectionTextForm, value
     : { ...tr, [field]: value };
 
 const CollectionEditPage = () => {
+  const formatCents = useFormatCents();
   const { formatMessage, locale } = useIntl();
   const navigate = useNavigate();
   const { toggleNotification } = useNotification();

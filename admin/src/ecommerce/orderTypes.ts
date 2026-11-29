@@ -173,6 +173,8 @@ export type CustomerOrderListItem = {
   reference: number;
   createdAt: string;
   total: number;
+  /** ISO 4217 the order was made in; optional for older servers (EUR). */
+  currency?: string;
   orderStatus: OrderStatus;
   paymentStatus: PaymentStatus;
   fulfillmentStatus: FulfillmentStatus;
@@ -202,6 +204,8 @@ export type OrderListItem = {
   paymentStatus: PaymentStatus;
   fulfillmentStatus: FulfillmentStatus;
   total: number;
+  /** ISO 4217 the order was made in; optional for older servers (EUR). */
+  currency?: string;
   createdAt: string;
   customerName: string;
 };
@@ -482,6 +486,8 @@ export type Order = {
   /** The point the next shipment goes to (the current method is a pickup one); null otherwise. */
   nextPickupPoint?: OrderPickupPoint | null;
   notes: string | null;
+  /** ISO 4217 the order was made in; optional for older servers (EUR). */
+  currency?: string;
   totals: OrderTotals;
   lines: OrderLine[];
   payments: OrderPayment[];

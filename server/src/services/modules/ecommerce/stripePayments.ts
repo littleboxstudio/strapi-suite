@@ -14,6 +14,7 @@ import type { OrderHistoryEntry } from './orderHistory';
 import type { OrderState } from './orders';
 import { PATH_RE, type ProviderRuntime } from './providers/registry';
 import type { StoreSettings } from './settings';
+import { orderCurrency } from './domain/currency';
 
 export type StripeLinkPurpose = 'CHECKOUT' | 'SUPPLEMENTARY';
 
@@ -47,7 +48,7 @@ const isoFromUnix = (sec: number): string => new Date(sec * 1000).toISOString();
 /** The exact `createCheckoutSession` parameters, kept on the reserved payment for retries. */
 type StoredParams = {
   amount: number;
-  currency: 'EUR';
+  currency: string;
   description: string;
   customerEmail: string | null;
   successUrl: string;
@@ -451,7 +452,7 @@ const EcommerceStripePaymentService = ({ strapi }: { strapi: Core.Strapi }) => {
               method: 'STRIPE',
               status: 'PENDING',
               amount: due,
-              currency: 'EUR',
+              currency: orderCurrency(fresh.order),
               reference: null,
               externalId: null,
               idempotencyKey: `stripe:${stripeIdempotencyKey}`,
@@ -468,7 +469,7 @@ const EcommerceStripePaymentService = ({ strapi }: { strapi: Core.Strapi }) => {
           const email = order.customerSnapshot?.email;
           const stripeParams: StoredParams = {
             amount: due,
-            currency: 'EUR',
+            currency: orderCurrency(order),
             description: `Order #${order.reference}`,
             customerEmail: typeof email === 'string' && email ? email : null,
             successUrl,

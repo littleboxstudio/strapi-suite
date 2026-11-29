@@ -31,6 +31,8 @@ import type { EcommerceLocales, TranslateInput, TranslateOutput } from '../types
 export default interface EcommerceSettingsGateway {
   fetchLocales(): Promise<EcommerceLocales>;
   fetchStore(): Promise<StoreSettings>;
+  /** The store currency alone (any admin may read it). */
+  fetchCurrency(): Promise<{ currency: string }>;
   updateStore(input: Partial<StoreSettingsInput>): Promise<StoreSettings>;
   uploadStoreLogo(form: FormData): Promise<StoreSettings>;
   removeStoreLogo(): Promise<StoreSettings>;
@@ -100,6 +102,10 @@ export class EcommerceSettingsGatewayHttp implements EcommerceSettingsGateway {
 
   async fetchStore(): Promise<StoreSettings> {
     return this.httpClient.get(`${this.base}/store`);
+  }
+
+  async fetchCurrency(): Promise<{ currency: string }> {
+    return this.httpClient.get(`${this.base}/currency`);
   }
 
   async fetchStripeWebhook(): Promise<StripeWebhookInfo> {

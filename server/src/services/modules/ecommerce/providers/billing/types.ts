@@ -13,6 +13,8 @@ export type InvoiceDraft = {
   /** YYYY-MM-DD */
   date: string;
   locale: string;
+  /** ISO 4217 of the order: a provider refuses a currency it cannot invoice in. */
+  currency: string;
   customer: InvoiceCustomer;
   lines: InvoiceLine[];
   total: number;

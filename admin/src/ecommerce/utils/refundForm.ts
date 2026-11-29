@@ -346,11 +346,11 @@ export function isRefreshableStripeRefund(r: { method: string; status: string; e
 /** Example manual instructions (requirement 10.9): reference and amount due, editable by the admin. */
 export function defaultInstructionsText(
   t: (id: string, values?: Record<string, string | number>) => string,
-  p: { reference: number; due: number; locale: string }
+  p: { reference: number; due: number; locale: string; currency?: string }
 ): string {
   return t('ecommerce.orders.instructions.defaultText', {
     reference: p.reference,
-    amount: formatCents(p.due, p.locale),
+    amount: formatCents(p.due, p.locale, p.currency),
   });
 }
 

@@ -15,7 +15,7 @@ import {
 import { getTranslation } from '../../../core/utils/getTranslation';
 import SendPaymentInstructions from '../../usecases/orders/sendPaymentInstructions';
 import FetchOrderNotifications from '../../usecases/orders/fetchOrderNotifications';
-import { formatCents } from '../../utils/money';
+import { useCurrency, useFormatCents } from '../../hooks/useCurrency';
 import { apiErrorMessageId } from '../../utils/orderDetail';
 import { extractFieldErrors } from '../../utils/productForm';
 import {
@@ -67,6 +67,8 @@ const PaymentInstructionsModal = ({
   onClose,
   onSent,
 }: Props) => {
+  const formatCents = useFormatCents();
+  const currency = useCurrency();
   const { formatMessage, locale: uiLocale } = useIntl();
   const { toggleNotification } = useNotification();
   const t = (id: string, values?: Record<string, any>) =>
@@ -75,7 +77,7 @@ const PaymentInstructionsModal = ({
 
   const [mode, setMode] = useState<Mode>('MANUAL');
   const [instructions, setInstructions] = useState(() =>
-    defaultInstructionsText(t, { reference, due, locale: locale || uiLocale })
+    defaultInstructionsText(t, { reference, due, locale: locale || uiLocale, currency })
   );
   const [methodLabel, setMethodLabel] = useState('');
   const [errors, setErrors] = useState<ErrorMap>({});

@@ -42,7 +42,11 @@ function setup() {
     db: { query: fake.query },
     config: { get: () => ({ uuid: { modules: { ecommerce: UIDS } } }) },
     plugin: () => ({
-      service: () => ({ getDefaultLocale: async () => 'en', find: async () => [{ code: 'en' }, { code: 'pt' }] }),
+      service: () => ({
+        getDefaultLocale: async () => 'en',
+        find: async () => [{ code: 'en' }, { code: 'pt' }],
+        getStoreSettings: async () => ({}),
+      }),
     }),
   };
   return { service: EcommerceStorefrontCatalogService({ strapi }), fake };

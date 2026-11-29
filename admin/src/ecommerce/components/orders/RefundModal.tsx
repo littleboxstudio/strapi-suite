@@ -20,7 +20,8 @@ import { getTranslation } from '../../../core/utils/getTranslation';
 import { DateInput } from '../DateInput';
 import FetchRefundPreview from '../../usecases/orders/fetchRefundPreview';
 import CreateRefund from '../../usecases/orders/createRefund';
-import { formatCents } from '../../utils/money';
+import { currencySymbol } from '../../utils/money';
+import { useCurrency, useFormatCents } from '../../hooks/useCurrency';
 import { apiErrorMessageId } from '../../utils/orderDetail';
 import { extractFieldErrors } from '../../utils/productForm';
 import { mintUuid } from '../../utils/variantDraft';
@@ -96,8 +97,10 @@ const RefundModal = ({
   onSubmitting,
   onRefunded,
 }: Props) => {
+  const formatCents = useFormatCents();
   const giftLineIds = giftOrderLineIds(orderLines);
   const { formatMessage, locale: uiLocale } = useIntl();
+  const currency = useCurrency();
   const { toggleNotification } = useNotification();
   const t = (id: string, values?: Record<string, any>) =>
     formatMessage({ id: getTranslation(id) }, values);
@@ -376,7 +379,7 @@ const RefundModal = ({
             ) : (
               <NoticeBar wrap text={t('ecommerce.orders.refund.elements.none')} />
             )}
-            {unitsOnly && <NoticeBar wrap text={t('ecommerce.orders.refund.unitsOnly.notice')} />}
+            {unitsOnly && <NoticeBar wrap text={t('ecommerce.orders.refund.unitsOnly.notice', { zero: formatCents(0, uiLocale) })} />}
             {(errors.items || errors.amount) && (
               <Typography variant="omega" textColor="danger600">
                 {errors.items ?? errors.amount}
@@ -389,7 +392,7 @@ const RefundModal = ({
             <TextInput
               value={form.amount}
               inputMode="decimal"
-              endAction={<span>€</span>}
+              endAction={<span>{currencySymbol(currency, uiLocale)}</span>}
               onChange={(e: any) => update('amount', e.target.value)}
             />
             <Field.Error />

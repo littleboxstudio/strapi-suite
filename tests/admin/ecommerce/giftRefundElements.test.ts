@@ -133,7 +133,7 @@ describe('gift elements in the refund modal', () => {
       expect(pt[P + k], k).toBeTruthy();
     }
     expect(pt[`${P}ecommerce.orders.refund.unitsOnly.notice`]).toBe(
-      'Só foram escolhidas ofertas (valor €0): as unidades deixam de ser enviadas e não há dinheiro a devolver.'
+      'Só foram escolhidas ofertas (valor {zero}): as unidades deixam de ser enviadas e não há dinheiro a devolver.'
     );
   });
 });

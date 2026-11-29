@@ -27,7 +27,8 @@ import FetchCustomerStoreCredits from '../../usecases/orders/fetchCustomerStoreC
 import IssueStoreCredit from '../../usecases/orders/issueStoreCredit';
 import VoidStoreCredit from '../../usecases/orders/voidStoreCredit';
 import UpdateStoreCredit from '../../usecases/orders/updateStoreCredit';
-import { formatCents } from '../../utils/money';
+import { currencySymbol, formatCents } from '../../utils/money';
+import { useCurrency } from '../../hooks/useCurrency';
 import { apiErrorMessageId } from '../../utils/orderDetail';
 import { extractFieldErrors } from '../../utils/productForm';
 import { mintUuid } from '../../utils/variantDraft';
@@ -84,6 +85,9 @@ const IssueStoreCreditModal = ({
   onClose: () => void;
   onIssued: (credit: StoreCredit) => void;
 }) => {
+  const storeCurrency = useCurrency();
+  // An existing credit keeps the currency it was issued in; a new one is in the store currency.
+  const currency = credit?.currency || storeCurrency;
   const { formatMessage, locale } = useIntl();
   const { toggleNotification } = useNotification();
   const t = (id: string, values?: Record<string, any>) =>
@@ -196,7 +200,7 @@ const IssueStoreCreditModal = ({
               hint={
                 credit
                   ? t('ecommerce.customers.storeCredits.edit.used', {
-                      used: formatCents(used, locale),
+                      used: formatCents(used, locale, currency),
                     })
                   : undefined
               }
@@ -211,7 +215,7 @@ const IssueStoreCreditModal = ({
               <TextInput
                 value={form.amount}
                 inputMode="decimal"
-                endAction={<span>€</span>}
+                endAction={<span>{currencySymbol(currency, locale)}</span>}
                 onChange={(e: any) => update('amount', e.target.value)}
               />
               <Field.Hint />
@@ -263,7 +267,7 @@ const CustomerStoreCredits = ({ customerId, email, canManage }: Props) => {
   const { toggleNotification } = useNotification();
   const t = (id: string, values?: Record<string, any>) =>
     formatMessage({ id: getTranslation(id) }, values);
-  const money = (cents: number) => formatCents(cents, uiLocale);
+  const money = (cents: number, currency?: string) => formatCents(cents, uiLocale, currency);
 
   const [credits, setCredits] = useState<StoreCredit[] | null>(null);
   const [error, setError] = useState(false);
@@ -392,8 +396,8 @@ const CustomerStoreCredits = ({ customerId, email, canManage }: Props) => {
                 <Td>
                   <Typography textColor="neutral800">
                     {t('ecommerce.customers.storeCredits.balanceOf', {
-                      balance: money(credit.balance),
-                      initial: money(credit.initialAmount),
+                      balance: money(credit.balance, credit.currency),
+                      initial: money(credit.initialAmount, credit.currency),
                     })}
                   </Typography>
                 </Td>
@@ -488,7 +492,7 @@ const CustomerStoreCredits = ({ customerId, email, canManage }: Props) => {
         open={canManage && !!voiding}
         title={t('ecommerce.customers.storeCredits.voidTitle', { code: voiding?.code ?? '' })}
         text={t('ecommerce.customers.storeCredits.voidText', {
-          balance: money(voiding?.balance ?? 0),
+          balance: money(voiding?.balance ?? 0, voiding?.currency),
         })}
         confirm={{
           variant: 'danger-light',

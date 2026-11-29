@@ -180,6 +180,7 @@ describe('toPublicQuote', () => {
     locale: 'pt',
     defaultLocale: 'en',
     enteredCodes: ['welcome', 'VIPONLY'],
+    currency: 'EUR',
     shippingOptions: [{ providerId: 'ctt', serviceId: 'express', name: 'CTT Expresso', price: 499, estimatedDays: 2 }],
   };
 
@@ -323,6 +324,7 @@ const orderView = (): OrderView =>
     reference: 1001,
     publicId: 'ord_abc',
     locale: 'pt',
+    currency: 'EUR',
     source: 'STOREFRONT',
     orderStatus: 'OPEN',
     paymentStatus: 'PENDING',

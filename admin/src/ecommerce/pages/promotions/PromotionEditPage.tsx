@@ -36,7 +36,7 @@ import PromotionSummary from '../../components/promotions/PromotionSummary';
 import { HeaderActions } from '../../components/HeaderActions';
 import RedemptionsTable from '../../components/promotions/RedemptionsTable';
 import { usePromotionPermissions } from '../../hooks/usePromotionPermissions';
-import { formatCents } from '../../utils/money';
+import { useFormatCents } from '../../hooks/useCurrency';
 import { apiErrorCode } from '../../utils/orderDetail';
 import { statusTone } from '../../utils/promotionList';
 import {
@@ -91,6 +91,7 @@ const SCROLL_MARGIN = 80;
 type LoadState = 'loading' | 'ready' | 'error' | 'notFound';
 
 const PromotionEditPage = () => {
+  const formatCents = useFormatCents();
   const { formatMessage, locale } = useIntl();
   const navigate = useNavigate();
   const { toggleNotification } = useNotification();

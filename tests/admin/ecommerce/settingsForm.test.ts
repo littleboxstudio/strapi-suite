@@ -3,6 +3,8 @@ import {
   COUNTRY_CODES,
   buildStoreSettingsInput,
   countryOptions,
+  currencyLocks,
+  currencyOptions,
   extractErrorCode,
   isValidHexColor,
   marketInUseNames,
@@ -144,6 +146,15 @@ describe('store form', () => {
     ]);
   });
 
+  it('carries the currency (EUR for older payloads) and validates it', () => {
+    expect(storeFormFromSettings(SETTINGS).currency).toBe('EUR');
+    const form = storeFormFromSettings({ ...SETTINGS, currency: 'USD' });
+    expect(form.currency).toBe('USD');
+    expect(buildStoreSettingsInput(form).currency).toBe('USD');
+    expect(validateStoreForm(form)).toEqual([]);
+    expect(validateStoreForm({ ...form, currency: 'JPY' })).toEqual([{ path: 'currency', code: 'invalid_currency' }]);
+  });
+
   it('keeps the session lifetime of the loaded settings', () => {
     const loaded: StoreSettings = { ...SETTINGS, checkoutSessionTtlHours: 24 };
     const input = buildStoreSettingsInput(storeFormFromSettings(loaded));
@@ -174,6 +185,7 @@ describe('store form', () => {
       timezone: '',
       markets: [],
       customerAccountsMode: 'GUEST_ONLY',
+      currency: 'EUR',
     };
     expect(validateStoreForm(form)).toEqual([
       { path: 'storeName', code: 'required' },
@@ -207,5 +219,31 @@ describe('extractErrorCode', () => {
   it('returns null when there is no code', () => {
     expect(extractErrorCode(new Error('boom'))).toBeNull();
     expect(extractErrorCode({ response: { data: { error: { details: {} } } } })).toBeNull();
+  });
+});
+
+describe('currency', () => {
+  it('currencyOptions names every store currency in the locale, sorted by name', () => {
+    const options = currencyOptions('en');
+    expect(options).toHaveLength(24);
+    expect(options.find((o) => o.code === 'EUR')).toEqual({ code: 'EUR', name: 'Euro' });
+    expect(options.find((o) => o.code === 'USD')?.name).toBe('US Dollar');
+    const names = options.map((o) => o.name);
+    expect(names).toEqual([...names].sort((a, b) => a.localeCompare(b, 'en')));
+    expect(currencyOptions('pt').find((o) => o.code === 'EUR')?.name).toBe('Euro');
+  });
+
+  it('currencyLocks reads what blocks a change: kind and count, in server order', () => {
+    expect(
+      currencyLocks([
+        { path: 'markets', code: 'MARKET_IN_USE', detail: 'Mail' },
+        { path: 'currency', code: 'CURRENCY_LOCKED_ORDERS', detail: '3' },
+        { path: 'currency', code: 'CURRENCY_LOCKED_STORE_CREDITS', detail: '1' },
+      ])
+    ).toEqual([
+      { code: 'CURRENCY_LOCKED_ORDERS', count: 3 },
+      { code: 'CURRENCY_LOCKED_STORE_CREDITS', count: 1 },
+    ]);
+    expect(currencyLocks([{ path: 'currency', code: 'invalid_currency' }])).toEqual([]);
   });
 });

@@ -17,6 +17,8 @@ export type StoreSettings = {
   checkoutSessionTtlHours?: number;
   /** Optional here so older payloads and fixtures still type-check; the server always sends them. */
   customerAccountsMode?: CustomerAccountsMode;
+  /** ISO 4217 store currency (EUR on older payloads); cannot change while something is pending. */
+  currency?: string;
   /** Only on the GET: which server env the registered-customer modes still need (flags, no values). */
   accountsReadiness?: AccountsReadiness;
 };

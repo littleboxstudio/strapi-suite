@@ -13,6 +13,8 @@ import {
   TextInput,
   Typography,
 } from '@strapi/design-system';
+import { currencySymbol } from '../utils/money';
+import { useCurrency } from '../hooks/useCurrency';
 import { getTranslation } from '../../core/utils/getTranslation';
 import { Gallery } from './Gallery';
 import SetVariantActive from '../usecases/setVariantActive';
@@ -68,8 +70,10 @@ const VariantModal = ({
   onActiveChange,
 }: Props) => {
   const { formatMessage, locale: uiLocale } = useIntl();
+  const currency = useCurrency();
+  // "Price ({currency})": every label naming the store currency gets its sign.
   const t = (id: string, values?: Record<string, any>) =>
-    formatMessage({ id: getTranslation(id) }, values);
+    formatMessage({ id: getTranslation(id) }, { currency: currencySymbol(currency, uiLocale), ...values });
   const locale = initialLocale;
 
   const [draft, setDraft] = useState<VariantDraft>(() =>

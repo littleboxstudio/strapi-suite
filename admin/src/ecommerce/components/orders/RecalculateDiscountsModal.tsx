@@ -23,7 +23,7 @@ import {
 import { getTranslation } from '../../../core/utils/getTranslation';
 import PreviewDiscounts from '../../usecases/orders/previewDiscounts';
 import ApplyDiscounts from '../../usecases/orders/applyDiscounts';
-import { formatCents } from '../../utils/money';
+import { useFormatCents } from '../../hooks/useCurrency';
 import {
   discountConflictNames,
   discountGiftChoices,
@@ -78,6 +78,7 @@ const RecalculateDiscountsModal = ({
   onSaved,
   onAction,
 }: Props) => {
+  const formatCents = useFormatCents();
   const { formatMessage, locale } = useIntl();
   const { toggleNotification } = useNotification();
   const t = (id: string, values?: Record<string, any>) =>

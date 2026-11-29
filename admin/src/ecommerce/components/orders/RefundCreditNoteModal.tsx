@@ -5,7 +5,7 @@ import { Box, Button, Flex, Loader, Modal, Typography } from '@strapi/design-sys
 import { getTranslation } from '../../../core/utils/getTranslation';
 import FetchRefundCreditNoteOptions from '../../usecases/orders/fetchRefundCreditNoteOptions';
 import IssueRefundCreditNote from '../../usecases/orders/issueRefundCreditNote';
-import { formatCents } from '../../utils/money';
+import { useFormatCents } from '../../hooks/useCurrency';
 import { apiErrorDetail, apiErrorMessageId, shouldRenewIdempotencyKey } from '../../utils/orderDetail';
 import { extractFieldErrors } from '../../utils/productForm';
 import { mintUuid } from '../../utils/variantDraft';
@@ -54,6 +54,7 @@ type Mode = ReturnType<typeof refundCreditMode>;
  * while open: each opening mints one idempotency key.
  */
 const RefundCreditNoteModal = ({ refund, invoices, giftLineIds, onClose, onIssued }: Props) => {
+  const formatCents = useFormatCents();
   const { formatMessage, locale: uiLocale } = useIntl();
   const { toggleNotification } = useNotification();
   const t = (id: string, values?: Record<string, any>) => formatMessage({ id: getTranslation(id) }, values);

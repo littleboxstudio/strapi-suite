@@ -5,6 +5,7 @@ import { EcommerceValidationError } from './errors';
 import { isUniqueViolation } from './dbErrors';
 import { MAX_MONEY_CENTS, computeCoverage, type OrderActionKey } from './domain/orders';
 import { storeCreditUsable } from './domain/storeCredit';
+import { orderCurrency } from './domain/currency';
 import { normalizeStoreCreditCode, type ConsumeStoreCreditInput } from './storeCredits';
 import type { OrderHistoryEntry } from './orderHistory';
 import type { OrderState } from './orders';
@@ -197,7 +198,7 @@ const EcommercePaymentService = ({ strapi }: { strapi: Core.Strapi }) => {
             method: 'MANUAL',
             status: 'COMPLETED',
             amount,
-            currency: 'EUR',
+            currency: orderCurrency(order),
             reference,
             externalId: null,
             idempotencyKey,
@@ -290,9 +291,11 @@ const EcommercePaymentService = ({ strapi }: { strapi: Core.Strapi }) => {
           balance: Number(credit.balance) || 0,
           expiresAt: credit.expiresAt ?? null,
           emailNormalized: credit.emailNormalized ?? '',
+          currency: credit.currency ?? null,
         },
         email,
-        new Date()
+        new Date(),
+        orderCurrency(order)
       );
       if ('code' in usable) throw refuse(usable.code);
       const amount = Math.min(state.summary.due, Number(credit.balance) || 0);
@@ -303,7 +306,7 @@ const EcommercePaymentService = ({ strapi }: { strapi: Core.Strapi }) => {
           method: 'STORE_CREDIT',
           status: 'COMPLETED',
           amount,
-          currency: 'EUR',
+          currency: orderCurrency(order),
           reference: credit.code,
           externalId: null,
           idempotencyKey,
@@ -322,6 +325,7 @@ const EcommercePaymentService = ({ strapi }: { strapi: Core.Strapi }) => {
         paymentId: payment.id,
         operationKey: `consume:${payment.id}`,
         actor,
+        currency: orderCurrency(order),
       });
 
       const value = {

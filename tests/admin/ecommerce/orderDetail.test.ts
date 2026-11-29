@@ -508,6 +508,10 @@ describe('apiErrorCode / apiErrorMessageId', () => {
     );
   });
 
+  it('covers the currency codes: a store credit in another currency', () => {
+    expect(API_ERROR_CODES).toEqual(expect.arrayContaining(['STORE_CREDIT_CURRENCY_MISMATCH']));
+  });
+
   it('covers every code the invoicing endpoints return', () => {
     expect(API_ERROR_CODES).toEqual(
       expect.arrayContaining([
@@ -519,6 +523,7 @@ describe('apiErrorCode / apiErrorMessageId', () => {
         'BILLING_REQUEST_FAILED',
         'BILLING_TAX_NOT_FOUND',
         'BILLING_EXEMPTION_REASON_MISSING',
+        'BILLING_CURRENCY_UNSUPPORTED',
         'INVOICE_PDF_UNAVAILABLE',
         'PAYMENT_NOT_INVOICEABLE',
         'INVOICE_EXCESS_UNRESOLVED',

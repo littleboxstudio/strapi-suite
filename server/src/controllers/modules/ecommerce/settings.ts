@@ -69,6 +69,8 @@ const EcommerceSettingsController = ({ strapi }: { strapi: Core.Strapi }) => {
       return respond(ctx, () => settings().regenerateStorefrontToken(userId(ctx)));
     },
 
+    getCurrency: (ctx: any) =>
+      respond(ctx, async () => ({ currency: (await settings().getStoreSettings()).currency })),
     getStore: (ctx: any) =>
       respond(ctx, async () => ({
         ...(await settings().getStoreSettings()),

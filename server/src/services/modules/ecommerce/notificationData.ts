@@ -8,6 +8,12 @@ import type { DomainEvent, DomainEventType } from './events';
 import type { OrderView } from './orders';
 import type { StoreSettings } from './settings';
 import { storeLogoVariables } from './domain/storeLogo';
+import {
+  DEFAULT_CURRENCY,
+  formatMoney as formatCurrency,
+  orderCurrency,
+  storeCurrencyOf,
+} from './domain/currency';
 
 export type NotificationTemplateType = Extract<
   EmailTemplateType,
@@ -80,6 +86,8 @@ export type NotificationExtra = {
     initialAmount?: number | null;
     expiresAt?: string | null;
     conditions?: string | null;
+    /** ISO 4217 the credit was issued in. */
+    currency?: string | null;
   } | null;
   /** Customer used when there is no order (a credit issued outside an order). */
   customer?: { firstName?: string | null; lastName?: string | null; email?: string | null } | null;
@@ -192,14 +200,12 @@ const num = (v: unknown): number => {
   return Number.isFinite(n) ? n : 0;
 };
 
-export const formatMoney = (cents: number, locale: string): string =>
-  new Intl.NumberFormat(safeLocale(locale), { style: 'currency', currency: 'EUR' }).format(
-    num(cents) / 100
-  );
+export const formatMoney = (cents: number, locale: string, currency: string = DEFAULT_CURRENCY): string =>
+  formatCurrency(num(cents), safeLocale(locale), currency);
 
 /** Zero (or nothing) → '' so a template's `{{#if}}` hides it. */
-const moneyOrEmpty = (cents: unknown, locale: string): string =>
-  num(cents) === 0 ? '' : formatMoney(num(cents), locale);
+const moneyOrEmpty = (cents: unknown, locale: string, currency: string): string =>
+  num(cents) === 0 ? '' : formatMoney(num(cents), locale, currency);
 
 export const formatDate = (
   value: unknown,
@@ -234,7 +240,13 @@ export function buildTemplateData(
   const p = event.payload ?? {};
   const locale = order?.locale || extra.locale || 'en';
   const tz = store.timezone;
-  const money = (c: unknown) => formatMoney(num(c), locale);
+  // The order's currency; a credit without an order, its own; otherwise the store's.
+  const currency = order
+    ? orderCurrency(order)
+    : extra.storeCredit?.currency
+      ? orderCurrency(extra.storeCredit)
+      : storeCurrencyOf(store);
+  const money = (c: unknown) => formatMoney(num(c), locale, currency);
   const date = (v: unknown) => formatDate(v, locale, tz);
   /** Payment deadlines show the time too (a Stripe link lasts under 24 h). */
   const deadline = (v: unknown) => formatDate(v, locale, tz, { withTime: true });
@@ -287,7 +299,7 @@ export function buildTemplateData(
           }),
         subtotal: money(order?.totals.subtotal),
         shipping: money(order?.totals.shippingTotal),
-        discount: moneyOrEmpty(order?.totals.orderDiscount, locale),
+        discount: moneyOrEmpty(order?.totals.orderDiscount, locale, currency),
         promotions: (order?.promotions ?? []).map((a) => ({
           // Never the internal name: a neutral label when no customer-visible name exists.
           name:
@@ -301,7 +313,7 @@ export function buildTemplateData(
       });
       data.payment = {
         link: str(p.url),
-        amountDue: moneyOrEmpty(order?.summary.due, locale),
+        amountDue: moneyOrEmpty(order?.summary.due, locale, currency),
         expiresAt: deadline(p.expiresAt),
       };
       break;
@@ -310,13 +322,13 @@ export function buildTemplateData(
       data.payment = {
         amount: money(p.amount),
         method: methodLabel(p.method, p.paymentId),
-        amountDue: moneyOrEmpty(order?.summary.due, locale),
+        amountDue: moneyOrEmpty(order?.summary.due, locale, currency),
       };
       break;
     case 'PAYMENT_INSTRUCTIONS':
     case 'SUPPLEMENTARY_PAYMENT':
       data.payment = {
-        amountDue: moneyOrEmpty(p.amountDue, locale),
+        amountDue: moneyOrEmpty(p.amountDue, locale, currency),
         method:
           p.mode === 'STRIPE'
             ? label(locale, 'method.STRIPE')
@@ -329,7 +341,7 @@ export function buildTemplateData(
     case 'CANCELLATION':
       Object.assign(data.order, {
         cancelledAt: date(order?.cancelledAt ?? event.occurredAt),
-        amountPaid: moneyOrEmpty(p.amountPaid, locale),
+        amountPaid: moneyOrEmpty(p.amountPaid, locale, currency),
       });
       break;
     case 'REFUND_STARTED':

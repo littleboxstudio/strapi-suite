@@ -22,7 +22,7 @@ import { getTranslation } from '../../../core/utils/getTranslation';
 import EmptyNote from './EmptyNote';
 import { openInvoicePdf } from '../../utils/openInvoicePdf';
 import ReconcileInvoice from '../../usecases/orders/reconcileInvoice';
-import { formatCents } from '../../utils/money';
+import { useFormatCents } from '../../hooks/useCurrency';
 import { apiErrorMessageId } from '../../utils/orderDetail';
 import {
   invoiceActions,
@@ -88,6 +88,7 @@ const NOTE_BOX: Record<string, { background: string; text: string }> = {
 
 /** The invoices and credit notes of the order (design 4.4). */
 const InvoicesSection = ({ title, order, canInvoice, canManage, onEdited, onIssue, onChanged }: Props) => {
+  const formatCents = useFormatCents();
   const { formatMessage, formatDate, locale: uiLocale } = useIntl();
   const { toggleNotification } = useNotification();
   const t = (id: string, values?: Record<string, any>, defaultMessage?: string) =>

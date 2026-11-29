@@ -52,6 +52,7 @@ import type { ShippingLineOrigin } from './domain/shippingLines';
 import type { ProviderRuntime } from './providers/registry';
 import type { OrderHistoryEntry } from './orderHistory';
 import type { OrderState } from './orders';
+import { orderCurrency } from './domain/currency';
 
 const MAX_KEY = 255;
 const MAX_REASON = 500;
@@ -1123,6 +1124,7 @@ const EcommerceInvoiceService = ({ strapi }: { strapi: Core.Strapi }) => {
           orderReference: `#${order.reference}`,
           date: dateIn(new Date(), tz),
           locale: order.locale,
+          currency: orderCurrency(order),
           customer,
           lines,
           total: priced.total,
@@ -1404,6 +1406,7 @@ const EcommerceInvoiceService = ({ strapi }: { strapi: Core.Strapi }) => {
           orderReference: `#${state.order.reference}`,
           date: dateIn(new Date(), tz),
           locale,
+          currency: orderCurrency(state.order),
           customer,
           lines,
           total,
@@ -1672,6 +1675,7 @@ const EcommerceInvoiceService = ({ strapi }: { strapi: Core.Strapi }) => {
           orderReference: `#${state.order.reference}`,
           date: dateIn(new Date(), tz),
           locale,
+          currency: orderCurrency(state.order),
           customer,
           lines,
           total,

@@ -52,6 +52,7 @@ import RegisterReturnModal from '../../components/orders/RegisterReturnModal';
 import InvoicesSection from '../../components/orders/InvoicesSection';
 import IssueInvoiceModal from '../../components/orders/IssueInvoiceModal';
 import { formatCents } from '../../utils/money';
+import { CurrencyProvider } from '../../hooks/useCurrency';
 
 /** Order management screen (requirements 3–8). The fetched order is the single source of truth. */
 /** The amount-due notice's buttons, left to right. */
@@ -246,6 +247,8 @@ const OrderDetailPage = () => {
     ) : undefined;
 
   return (
+    // Every amount of the order (and its modals) in the currency it was made in.
+    <CurrencyProvider currency={order.currency}>
     <Flex direction="column" alignItems="stretch" gap={6}>
       <OrderHeader
         order={order}
@@ -262,7 +265,7 @@ const OrderDetailPage = () => {
           // The customer still owes money: Send payment instructions / Add payment (the former
           // stays on the outdated-link notice when that one shows).
           <NoticeBar
-            text={t('ecommerce.orders.amountDue.text', { amount: formatCents(order.summary.due, uiLocale) })}
+            text={t('ecommerce.orders.amountDue.text', { amount: formatCents(order.summary.due, uiLocale, order.currency) })}
             actions={
               paymentActions.length ? (
                 <>
@@ -308,7 +311,7 @@ const OrderDetailPage = () => {
         {order.availableActions.includes('REFUND') && order.summary.excess > 0 && (
           // The customer paid more than the order now costs: remind the merchant to refund it.
           <NoticeBar
-            text={t('ecommerce.orders.refundAvailable.text', { amount: formatCents(order.summary.excess, uiLocale) })}
+            text={t('ecommerce.orders.refundAvailable.text', { amount: formatCents(order.summary.excess, uiLocale, order.currency) })}
             actions={
               refundActions.length ? (
                 <Button
@@ -535,6 +538,7 @@ const OrderDetailPage = () => {
         cancel={{ button: t('ecommerce.orders.detail.archive.back'), action: closeModal('ARCHIVE') }}
       />
     </Flex>
+    </CurrencyProvider>
   );
 };
 

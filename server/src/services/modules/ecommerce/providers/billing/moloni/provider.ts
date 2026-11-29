@@ -385,6 +385,14 @@ export const moloniProvider: BillingProvider = {
     const documentType = isCredit ? 'NC' : str(rt, 'documentType') === 'FT' ? 'FT' : 'FR';
 
     // Everything that can be refused locally is checked before the first write.
+    // Documents are issued in euros only (a foreign-currency document needs the exchange rate
+    // and the euro counter-value, which this integration does not send).
+    if (draft.currency !== 'EUR') {
+      throw new EcommerceBillingError(
+        'BILLING_CURRENCY_UNSUPPORTED',
+        `Moloni documents are issued in EUR only (the order is in ${draft.currency}).`
+      );
+    }
     // FR must be fully paid, and the FT receipt settles the whole document.
     if (!isCredit && (documentType === 'FR' || draft.payments.length)) {
       const paid = draft.payments.reduce((sum, p) => sum + p.amount, 0);

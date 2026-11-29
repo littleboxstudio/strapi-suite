@@ -14,7 +14,7 @@ import {
 import { Search } from '@strapi/icons';
 import { getTranslation } from '../../../core/utils/getTranslation';
 import SearchOrderVariants from '../../usecases/orders/searchOrderVariants';
-import { formatCents } from '../../utils/money';
+import { useFormatCents } from '../../hooks/useCurrency';
 import type { VariantSearchResult } from '../../orderTypes';
 import { ToneBadge } from './StatusBadges';
 
@@ -33,6 +33,7 @@ type Props = {
  * Variants without stock are listed but cannot be added.
  */
 const VariantPicker = ({ locale, onAdd, disabled, showLabel = true }: Props) => {
+  const formatCents = useFormatCents();
   const { formatMessage, locale: uiLocale } = useIntl();
   const t = (id: string, values?: Record<string, any>) =>
     formatMessage({ id: getTranslation(id) }, values);

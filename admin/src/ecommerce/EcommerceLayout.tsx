@@ -22,6 +22,7 @@ import { HeaderActionsProvider } from './components/HeaderActions';
 import { usePromotionPermissions } from './hooks/usePromotionPermissions';
 import { PROMOTIONS_READ_ACTION, filterMenu } from './utils/rbac';
 import PixelAlignedDialogs from './components/PixelAlignedDialogs';
+import { StoreCurrencyProvider } from './hooks/useCurrency';
 
 /** Text-only side menu. */
 const MENU = [
@@ -242,7 +243,9 @@ const EcommerceLayout = ({ children }: { children: ReactNode }) => {
             </Flex>
           </SideNav>
           <Content>
-            <HeaderActionsProvider value={actionsSlot}>{children}</HeaderActionsProvider>
+            <StoreCurrencyProvider>
+              <HeaderActionsProvider value={actionsSlot}>{children}</HeaderActionsProvider>
+            </StoreCurrencyProvider>
           </Content>
         </Body>
       )}

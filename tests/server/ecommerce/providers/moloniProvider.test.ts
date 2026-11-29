@@ -24,6 +24,7 @@ const draft = (over: Partial<InvoiceDraft> = {}): InvoiceDraft => ({
   orderReference: '#1001',
   date: '2026-11-11',
   locale: 'pt',
+  currency: 'EUR',
   customer: {
     name: 'Ana Silva',
     nif: '123456789',
@@ -427,6 +428,17 @@ describe('moloniProvider.issue (FR, default)', () => {
     const m = moloniFake(happyRoutes());
     await moloniProvider.issue(draft(), rt({ shippingReference: 'ENVIO' }));
     expect(m.of('products/getByReference').map((c) => c.body.reference)).toEqual(['SKU-1', 'ENVIO']);
+  });
+
+  it('a document in another currency than EUR -> BILLING_CURRENCY_UNSUPPORTED, no call made', async () => {
+    for (const kind of ['INVOICE', 'CREDIT_NOTE'] as const) {
+      const m = moloniFake(happyRoutes());
+      const err: any = await fail(moloniProvider.issue(draft({ kind, currency: 'USD' }), rt()));
+      expect(err).toBeInstanceOf(EcommerceBillingError);
+      expect(err.code).toBe('BILLING_CURRENCY_UNSUPPORTED');
+      expect(err.uncertain).toBe(false);
+      expect(m.paths()).toEqual([]);
+    }
   });
 
   it('0% line without exemptionReason -> BILLING_EXEMPTION_REASON_MISSING, nothing inserted', async () => {

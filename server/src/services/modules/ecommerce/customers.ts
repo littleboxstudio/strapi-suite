@@ -18,6 +18,7 @@ import {
   type CustomerEventDetails,
   type CustomerEventType,
 } from './customerEvents';
+import { orderCurrency } from './domain/currency';
 
 const AREA = 'customers';
 const PAGE_SIZE = 50;
@@ -459,6 +460,7 @@ const EcommerceCustomerService = ({ strapi }: { strapi: Core.Strapi }) => {
           reference: o.reference,
           createdAt: o.createdAt,
           total: o.total,
+          currency: orderCurrency(o),
           orderStatus: o.orderStatus,
           paymentStatus: o.paymentStatus,
           fulfillmentStatus: o.fulfillmentStatus,

@@ -95,7 +95,7 @@ function setup(opts: { shippingPrice?: number | null } = {}) {
     }
   });
   const services: Record<string, any> = {};
-  const settings = { countries: ['PT', 'ES'] };
+  const settings: { countries: string[]; currency?: string } = { countries: ['PT', 'ES'] };
   const bus = createEventBus(() => undefined);
   const shipping = {
     findOption: vi.fn(async (_req: any, providerId: string, serviceId: string) =>
@@ -123,7 +123,7 @@ function setup(opts: { shippingPrice?: number | null } = {}) {
   services.EcommerceShippingService = shipping;
   services.EcommerceSettingsService = {
     getActiveProviders: async () => [],
-    getStoreSettings: async () => ({ markets: settings.countries }),
+    getStoreSettings: async () => ({ markets: settings.countries, currency: settings.currency }),
   };
   services.EcommerceEventBus = { collector: bus.collector, subscribe: bus.subscribe };
   const service = EcommerceOrderService({ strapi });
@@ -217,6 +217,23 @@ const codes = async (p: Promise<unknown>) => {
 };
 
 beforeEach(() => __resetEventHandlersForTests());
+
+describe('EcommerceOrderService.create — currency', () => {
+  it('a new order is made in the store currency, and its view says so', async () => {
+    const { service, tables, settings } = setup();
+    settings.currency = 'USD';
+    const { id } = await service.create(input(), ctx);
+    expect(tables[UIDS.order][0].currency).toBe('USD');
+    expect((await service.get(id)).currency).toBe('USD');
+  });
+
+  it('an order stored before the currency existed reads as EUR', async () => {
+    const { service, tables } = setup();
+    const { id } = await service.create(input(), ctx);
+    tables[UIDS.order][0].currency = null;
+    expect((await service.get(id)).currency).toBe('EUR');
+  });
+});
 
 describe('EcommerceOrderService.create', () => {
   it('creates the order with totals, references, stock moves, history and an event after commit', async () => {
@@ -749,6 +766,7 @@ describe('EcommerceOrderService.list / get', () => {
       paymentStatus: 'PENDING',
       fulfillmentStatus: 'UNFULFILLED',
       total: 2500,
+      currency: 'EUR',
       customerName: 'Rui Costa',
     });
 

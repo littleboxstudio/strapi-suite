@@ -13,7 +13,8 @@ import {
 } from '@strapi/design-system';
 import { Trash } from '@strapi/icons';
 import { getTranslation } from '../../../core/utils/getTranslation';
-import { formatCents } from '../../utils/money';
+import { useCurrency, useFormatCents } from '../../hooks/useCurrency';
+import { currencySymbol } from '../../utils/money';
 import NoticeBar from '../orders/NoticeBar';
 import MarkedSentence from './MarkedSentence';
 import TargetPicker from './TargetPicker';
@@ -122,9 +123,12 @@ const ConditionsEditor = ({
   disabled,
   readOnly,
 }: Props) => {
+  const formatCents = useFormatCents();
   const { formatMessage, locale } = useIntl();
+  const currency = useCurrency();
+  // "From ({currency})": labels naming the store currency get its sign.
   const t = (id: string, values?: Record<string, any>) =>
-    formatMessage({ id: getTranslation(id) }, values);
+    formatMessage({ id: getTranslation(id) }, { currency: currencySymbol(currency, locale), ...values });
   const p = 'ecommerce.promotions.form.conditions';
   const errorText = (key: string | undefined, fallback?: string) =>
     key

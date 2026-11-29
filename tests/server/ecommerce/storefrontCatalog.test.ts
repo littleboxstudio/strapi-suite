@@ -83,11 +83,15 @@ function setup(opts: { duplicateRows?: boolean } = {}) {
             service: (name: string) =>
               name === 'EcommerceCollectionService'
                 ? { unitsSoldByProduct: async (ids: number[]) => new Map(ids.map((i) => [i, sold.get(i) ?? 0])) }
-                : undefined,
+                : name === 'EcommerceSettingsService'
+                  ? { getStoreSettings: async () => ({ currency: store.currency }) }
+                  : undefined,
           },
   };
   /** Units sold per product id, as EcommerceCollectionService.unitsSoldByProduct answers. */
   const sold = new Map<number, number>();
+  /** The store settings the catalog reads (its currency). */
+  const store: { currency?: string } = {};
   const service = EcommerceStorefrontCatalogService({ strapi });
   let pid = 0;
   let vid = 0;
@@ -213,7 +217,7 @@ function setup(opts: { duplicateRows?: boolean } = {}) {
     if (o.category !== undefined) row.category = o.category;
     if (o.tags) await fake.query(UIDS.product).update({ where: { id: pid }, data: { tags: { set: o.tags } } });
   };
-  return { service, addProduct, tables, sold, addCategory, addTag, addCollection, organize };
+  return { service, addProduct, tables, sold, store, addCategory, addTag, addCollection, organize };
 }
 
 const v = (sku: string, price = 1000, extra: any = {}) => ({ sku, price, ...extra });
@@ -240,6 +244,15 @@ describe('EcommerceStorefrontCatalogService', () => {
     await expect(service.getProduct('off', 'en')).rejects.toBeInstanceOf(EcommerceNotFoundError);
     await expect(service.getProduct('novariants', 'en')).rejects.toBeInstanceOf(EcommerceNotFoundError);
     await expect(service.getProduct('nope', 'en')).rejects.toBeInstanceOf(EcommerceNotFoundError);
+  });
+
+  it('prices are in the store currency (EUR when unset)', async () => {
+    const { service, addProduct, store } = setup();
+    addProduct({ name: 'Mug', variants: [v('MUG', 1200)] });
+    expect((await service.listProducts({ locale: 'en' })).results[0].currency).toBe('EUR');
+    store.currency = 'GBP';
+    expect((await service.listProducts({ locale: 'en' })).results[0].currency).toBe('GBP');
+    expect((await service.getProduct('mug', 'en')).currency).toBe('GBP');
   });
 
   it('available flag, no stock counts, inactive variant ignored in prices', async () => {

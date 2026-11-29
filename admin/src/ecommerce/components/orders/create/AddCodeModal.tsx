@@ -19,7 +19,7 @@ import {
 import { Search } from '@strapi/icons';
 import { getTranslation } from '../../../../core/utils/getTranslation';
 import SearchPromotionCodes from '../../../usecases/orders/searchPromotionCodes';
-import { formatCents } from '../../../utils/money';
+import { useFormatCents } from '../../../hooks/useCurrency';
 import { promotionDisplayName, type PromotionLocales } from '../../../utils/orderDetail';
 import { describeBenefit } from '../../../utils/promotionForm';
 import { MAX_PROMOTION_CODES, type PromotionCodeSearchResult } from '../../../orderTypes';
@@ -45,6 +45,7 @@ const WRAP = { whiteSpace: 'normal', overflowWrap: 'anywhere' } as const;
  * checks each one as it does today.
  */
 const AddCodeModal = ({ codes, locales, onClose, onAdd }: Props) => {
+  const formatCents = useFormatCents();
   const { formatMessage, locale } = useIntl();
   const t = (id: string, values?: Record<string, any>) =>
     formatMessage({ id: getTranslation(id) }, values);

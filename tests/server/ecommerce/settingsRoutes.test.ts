@@ -50,8 +50,15 @@ describe('ecommerce settings routes', () => {
     expect(r.config.policies).toContain('admin::isAuthenticatedAdmin');
   });
 
-  it('declares exactly the expected routes', () => {
-    expect(routes).toHaveLength(expected.length);
+  it('declares exactly the expected routes (+ the store currency)', () => {
+    expect(routes).toHaveLength(expected.length + 1);
+  });
+
+  it('GET currency needs only an authenticated admin: every e-commerce page formats money', () => {
+    const r: any = routes.find((x) => x.method === 'GET' && x.path === `${B}/currency`);
+    expect(r.handler).toBe('EcommerceSettingsController.getCurrency');
+    expect(r.config.policies).toEqual(['admin::isAuthenticatedAdmin']);
+    expect(r.config.middlewares).toEqual(['plugin::littlebox-strapi-suite.check-module-is-active']);
   });
 
   it('registers preview before the :locale routes', () => {

@@ -1,7 +1,7 @@
 import { useIntl } from 'react-intl';
 import { Box, Table, Tbody, Td, Th, Thead, Tr, Typography } from '@strapi/design-system';
 import { getTranslation } from '../../../core/utils/getTranslation';
-import { formatCents } from '../../utils/money';
+import { useFormatCents } from '../../hooks/useCurrency';
 import type { OrderPayment } from '../../orderTypes';
 import ColumnLabel from '../ColumnLabel';
 import { ToneBadge } from './StatusBadges';
@@ -19,6 +19,7 @@ type Props = { payments: OrderPayment[] };
 
 /** The order's individual payments (requirement 7.2). */
 const PaymentsTable = ({ payments }: Props) => {
+  const formatCents = useFormatCents();
   const { formatMessage, formatDate, locale: uiLocale } = useIntl();
   const t = (id: string, defaultMessage?: string) =>
     formatMessage({ id: getTranslation(id), defaultMessage });

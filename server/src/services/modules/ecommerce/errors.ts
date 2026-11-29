@@ -107,6 +107,7 @@ export class EcommerceBillingError extends Error {
       | 'BILLING_CONFIG_MISSING'
       | 'BILLING_TAX_NOT_FOUND'
       | 'BILLING_EXEMPTION_REASON_MISSING'
+      | 'BILLING_CURRENCY_UNSUPPORTED'
       | 'NOT_SUPPORTED'
       | 'INVOICE_PDF_UNAVAILABLE',
     message: string = code,

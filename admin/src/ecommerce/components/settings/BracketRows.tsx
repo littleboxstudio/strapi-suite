@@ -3,6 +3,8 @@ import styled from 'styled-components';
 import { useIntl } from 'react-intl';
 import { Field, Flex, IconButton, TextInput, Typography } from '@strapi/design-system';
 import { Trash } from '@strapi/icons';
+import { currencySymbol } from '../../utils/money';
+import { useCurrency } from '../../hooks/useCurrency';
 import { getTranslation } from '../../../core/utils/getTranslation';
 import type { BracketDraft } from '../../utils/manualMethodForm';
 
@@ -28,8 +30,9 @@ type Props = {
 
 /** The weight ranges of one table; the last row cannot be removed. */
 const BracketRows = ({ rows, label, errorText, onChange, onRemove }: Props) => {
-  const { formatMessage } = useIntl();
-  const t = (id: string) => formatMessage({ id: getTranslation(id) });
+  const { formatMessage, locale } = useIntl();
+  const currency = useCurrency();
+  const t = (id: string) => formatMessage({ id: getTranslation(id) }, { currency: currencySymbol(currency, locale) });
   if (rows.length === 0) return null;
   return (
     <RangeGrid>

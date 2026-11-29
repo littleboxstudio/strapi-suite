@@ -19,7 +19,7 @@ import {
 import { Search } from '@strapi/icons';
 import { getTranslation } from '../../../core/utils/getTranslation';
 import SearchPromotionCatalog from '../../usecases/promotions/searchPromotionCatalog';
-import { formatCents } from '../../utils/money';
+import { useFormatCents } from '../../hooks/useCurrency';
 import type { ProductTarget, PromotionCatalogResult, PromotionLabels } from '../../promotionTypes';
 
 const SEARCH_DEBOUNCE_MS = 300;
@@ -60,6 +60,7 @@ const TargetPicker = ({
   disabled,
   readOnly,
 }: Props) => {
+  const formatCents = useFormatCents();
   const { formatMessage, locale } = useIntl();
   const t = (id: string, values?: Record<string, any>) =>
     formatMessage({ id: getTranslation(id) }, values);

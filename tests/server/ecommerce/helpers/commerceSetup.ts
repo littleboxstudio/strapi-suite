@@ -151,7 +151,13 @@ const RELATIONS: FakeRelations = {
 
 /** Full e-commerce service graph over the fake DB. Stripe is whatever the test file mocks. */
 export function setupCommerce(
-  opts: { stripeActive?: boolean; resendActive?: boolean; checkoutSessionTtlHours?: number } = {}
+  opts: {
+    stripeActive?: boolean;
+    resendActive?: boolean;
+    checkoutSessionTtlHours?: number;
+    /** The store currency (EUR when absent, like the real settings). */
+    currency?: string;
+  } = {}
 ) {
   const db = createFakeDb(Object.values(UIDS), RELATIONS, {
     enforceUnique: [
@@ -230,6 +236,7 @@ export function setupCommerce(
       timezone: 'Europe/Lisbon',
       storefrontUrl: 'https://shop.example/',
       checkoutSessionTtlHours: opts.checkoutSessionTtlHours ?? 168,
+      currency: opts.currency ?? 'EUR',
     }),
     getActiveProviders: async () => [],
     getRuntime: async (id: string) =>

@@ -257,6 +257,11 @@ describe('isStuckStripeRefund', () => {
 });
 
 describe('defaultInstructionsText', () => {
+  it('shows the due amount in the order currency', () => {
+    const t = (_id: string, v?: Record<string, string | number>) => String(v?.amount);
+    expect(defaultInstructionsText(t, { reference: 1, due: 1750, locale: 'en', currency: 'USD' })).toBe('$17.50');
+    expect(defaultInstructionsText(t, { reference: 1, due: 1750, locale: 'en' })).toBe('€17.50');
+  });
   it('fills the translated example with the reference and the amount in the order locale', () => {
     const t = (id: string, values?: Record<string, string | number>) => `${id}${JSON.stringify(values)}`;
     expect(defaultInstructionsText(t, { reference: 1042, due: 1750, locale: 'pt-PT' })).toBe(

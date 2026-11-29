@@ -24,6 +24,23 @@ describe('storeCreditUsable', () => {
   it('ok', () => {
     expect(storeCreditUsable(base, ' A@B.pt ', now)).toEqual({ ok: true });
   });
+  it('currency: only usable in the currency it was issued in (EUR when unset)', () => {
+    expect(storeCreditUsable({ ...base, currency: 'EUR' }, 'a@b.pt', now, 'USD')).toEqual({
+      ok: false,
+      code: 'STORE_CREDIT_CURRENCY_MISMATCH',
+    });
+    expect(storeCreditUsable(base, 'a@b.pt', now, 'GBP')).toEqual({
+      ok: false,
+      code: 'STORE_CREDIT_CURRENCY_MISMATCH',
+    });
+    expect(storeCreditUsable(base, 'a@b.pt', now, 'EUR')).toEqual({ ok: true });
+    expect(storeCreditUsable({ ...base, currency: 'USD' }, 'a@b.pt', now, 'USD')).toEqual({ ok: true });
+    // The e-mail is still checked first: a wrong e-mail never learns the currency.
+    expect(storeCreditUsable({ ...base, currency: 'USD' }, 'x@b.pt', now, 'EUR')).toEqual({
+      ok: false,
+      code: 'STORE_CREDIT_EMAIL_MISMATCH',
+    });
+  });
   it('email mismatch', () => {
     expect(storeCreditUsable(base, 'x@b.pt', now)).toEqual({ ok: false, code: 'STORE_CREDIT_EMAIL_MISMATCH' });
   });

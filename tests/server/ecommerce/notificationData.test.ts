@@ -357,6 +357,22 @@ describe('buildTemplateData', () => {
     });
   });
 
+  it('money is in the order currency; a credit without an order uses its own, then the store one', () => {
+    const e = EVENT_FOR.PAYMENT_CONFIRMATION;
+    const usd = buildTemplateData('PAYMENT_CONFIRMATION', { order: makeOrder({ currency: 'USD' }), store, event: e });
+    expect(usd.payment.amount).toBe('$29.90');
+    const credit = (extra: any, storeCurrency?: string) =>
+      buildTemplateData('STORE_CREDIT_ISSUED', {
+        order: null,
+        store: { ...store, ...(storeCurrency ? { currency: storeCurrency } : {}) },
+        event: { ...EVENT_FOR.STORE_CREDIT_ISSUED, orderId: undefined },
+        extra: { customer: { firstName: 'Rui', lastName: 'Lopes', email: 'rui@example.pt' }, locale: 'en', ...extra },
+      }).credit.amount;
+    expect(credit({ storeCredit: { currency: 'GBP' } }, 'USD')).toBe('£15.00');
+    expect(credit({}, 'USD')).toBe('$15.00');
+    expect(credit({})).toBe('€15.00');
+  });
+
   it('a credit issued without an order uses the given customer', () => {
     const data = buildTemplateData('STORE_CREDIT_ISSUED', {
       order: null,

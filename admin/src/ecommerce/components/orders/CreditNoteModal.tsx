@@ -23,7 +23,7 @@ import {
 import { getTranslation } from '../../../core/utils/getTranslation';
 import FetchCreditNotePreview from '../../usecases/orders/fetchCreditNotePreview';
 import IssueCreditNote from '../../usecases/orders/issueCreditNote';
-import { formatCents } from '../../utils/money';
+import { useFormatCents } from '../../hooks/useCurrency';
 import {
   apiErrorDetail,
   apiErrorMessageId,
@@ -78,6 +78,7 @@ const toggle = (indexes: number[], index: number, on: boolean) =>
  * Mount it only while open: each opening mints one idempotency key.
  */
 const CreditNoteModal = ({ invoice, onClose, onIssued }: Props) => {
+  const formatCents = useFormatCents();
   const { formatMessage, locale: uiLocale } = useIntl();
   const { toggleNotification } = useNotification();
   const t = (id: string, values?: Record<string, any>) =>

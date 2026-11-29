@@ -1,13 +1,14 @@
 import { useIntl } from 'react-intl';
 import { Box, Flex, Typography } from '@strapi/design-system';
 import { getTranslation } from '../../../core/utils/getTranslation';
-import { formatCents } from '../../utils/money';
+import { useFormatCents } from '../../hooks/useCurrency';
 import { historyEntryText, sortHistoryNewestFirst } from '../../utils/orderDetail';
 import type { OrderHistoryItem } from '../../orderTypes';
 import EmptyNote from './EmptyNote';
 
 /** The order's history, newest first (requirement 6.2). */
 const HistoryTimeline = ({ history }: { history: OrderHistoryItem[] }) => {
+  const formatCents = useFormatCents();
   const { formatMessage, formatDate, locale: uiLocale } = useIntl();
   const t = (id: string, values?: Record<string, string | number>, defaultMessage?: string) =>
     formatMessage({ id: getTranslation(id), defaultMessage }, values);

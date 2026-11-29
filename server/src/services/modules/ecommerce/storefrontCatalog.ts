@@ -5,6 +5,7 @@ import { galleryCover, sortGallery } from './domain/galleryImages';
 import { EcommerceNotFoundError, EcommerceValidationError } from './errors';
 import { categoryPath, subtreeIds } from './domain/organization';
 import { COLLECTION_SORTS, sortEntries, type CollectionSort } from './domain/collections';
+import { storeCurrencyOf } from './domain/currency';
 
 /** Image exactly as stored by the upload provider. `alt` is the product name (no `alt` column exists). */
 export type PublicImage = {
@@ -40,7 +41,8 @@ export type PublicProductListItem = PublicOrganization & {
   priceMax: number;
   /** Compare-at of the lowest-priced active variant, only when above its price. */
   compareAtPriceMin: number | null;
-  currency: 'EUR';
+  /** ISO 4217: the store currency. */
+  currency: string;
   available: boolean;
 };
 
@@ -77,7 +79,8 @@ export type PublicProduct = PublicOrganization & {
   /** HTML restricted to the sanitizer allow-list (sanitised on save). */
   description: string;
   images: PublicImage[];
-  currency: 'EUR';
+  /** ISO 4217: the store currency. */
+  currency: string;
   priceMin: number;
   priceMax: number;
   compareAtPriceMin: number | null;
@@ -181,6 +184,8 @@ const EcommerceStorefrontCatalogService = ({ strapi }: { strapi: Core.Strapi }) 
     return config.uuid.modules.ecommerce;
   };
   const locales = () => strapi.plugin('i18n').service('locales');
+  const storeCurrency = async (): Promise<string> =>
+    storeCurrencyOf(await strapi.plugin(PLUGIN_ID).service('EcommerceSettingsService').getStoreSettings());
 
   const pickText = (
     rows: any[] | undefined,
@@ -387,6 +392,7 @@ const EcommerceStorefrontCatalogService = ({ strapi }: { strapi: Core.Strapi }) 
       locale: string;
     }): Promise<PublicProductPage> {
       const u = uids();
+      const currency = await storeCurrency();
       const page = intParam(q.page, 'page', 1, 1, 1_000_000);
       const pageSize = intParam(q.pageSize, 'pageSize', DEFAULT_PAGE_SIZE, 1, MAX_PAGE_SIZE);
       const sort = isBlank(q.sort) ? null : q.sort;
@@ -505,7 +511,7 @@ const EcommerceStorefrontCatalogService = ({ strapi }: { strapi: Core.Strapi }) 
           priceMin: e.priceMin,
           priceMax: e.priceMax,
           compareAtPriceMin: e.compareAtPriceMin,
-          currency: 'EUR',
+          currency,
           available: e.available,
           ...organizationOf(full ?? e.p, nodes ?? [], q.locale, defaultLocale),
         };
@@ -578,7 +584,7 @@ const EcommerceStorefrontCatalogService = ({ strapi }: { strapi: Core.Strapi }) 
         shortDescription: pickText(found.translations, locale, defaultLocale, 'shortDescription'),
         description: pickText(found.translations, locale, defaultLocale, 'description'),
         images,
-        currency: 'EUR',
+        currency: await storeCurrency(),
         ...summary(vs),
         ...organizationOf(found, nodes, locale, defaultLocale),
         options,

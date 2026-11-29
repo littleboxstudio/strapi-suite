@@ -1,6 +1,7 @@
 import type { Core } from '@strapi/strapi';
 import { PLUGIN_ID, LtbConfigs } from '../../../config';
 import { storeCreditUsable, toPublicStoreCreditError } from './domain/storeCredit';
+import { orderCurrency, storeCurrencyOf } from './domain/currency';
 import {
   normalizePromotionCode,
   promotionStatus,
@@ -351,12 +352,14 @@ const EcommerceStorefrontCheckoutService = ({ strapi }: { strapi: Core.Strapi })
   const price = async (owner: CartOwner, cart: StoredCart): Promise<PublicQuote> => {
     const locale = cart.locale as string;
     const defaultLocale = await getDefaultLocale();
+    const currency = storeCurrencyOf(await service('EcommerceSettingsService').getStoreSettings());
     if (cart.lines.length === 0) {
       return toPublicQuote(EMPTY_QUOTE_SOURCE, {
         locale,
         defaultLocale,
         enteredCodes: [],
         shippingOptions: null,
+        currency,
       });
     }
     const { destination, shippingMethod, email } = cart;
@@ -389,6 +392,7 @@ const EcommerceStorefrontCheckoutService = ({ strapi }: { strapi: Core.Strapi })
       defaultLocale,
       enteredCodes: cart.promotionCodes,
       shippingOptions,
+      currency,
     });
   };
 
@@ -463,9 +467,12 @@ const EcommerceStorefrontCheckoutService = ({ strapi }: { strapi: Core.Strapi })
         balance: num(credit.balance),
         expiresAt: credit.expiresAt ?? null,
         emailNormalized: credit.emailNormalized ?? '',
+        currency: credit.currency ?? null,
       },
       email,
-      new Date()
+      new Date(),
+      // The checkout pays in the store currency.
+      storeCurrencyOf(await service('EcommerceSettingsService').getStoreSettings())
     );
     if ('code' in usable) throw refuse(usable.code);
     return { balance: num(credit.balance), expiresAt: isoOrNull(credit.expiresAt) };
@@ -699,6 +706,7 @@ const EcommerceStorefrontCheckoutService = ({ strapi }: { strapi: Core.Strapi })
       reference: order.reference,
       createdAt,
       locale: order.locale,
+      currency: orderCurrency(order),
       orderStatus: order.orderStatus,
       paymentStatus: order.paymentStatus,
       totals: {

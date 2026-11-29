@@ -15,12 +15,8 @@ import {
 import PaymentMethodField from './PaymentMethodField';
 import { extractFieldErrors } from '../../utils/productForm';
 import { mintUuid } from '../../utils/variantDraft';
-import {
-  MAX_MONEY_CENTS,
-  formatAmountInput,
-  formatCents,
-  parseMoneyToCents,
-} from '../../utils/money';
+import { MAX_MONEY_CENTS, formatAmountInput, parseMoneyToCents, currencySymbol } from '../../utils/money';
+import { useCurrency, useFormatCents } from '../../hooks/useCurrency';
 import { apiErrorCode, apiErrorMessageId, isActionUnavailable } from '../../utils/orderDetail';
 import NoticeBar from './NoticeBar';
 
@@ -42,7 +38,9 @@ const TABS: Tab[] = ['manual', 'storeCredit'];
  * only while open: each opening mints a new idempotency key.
  */
 const AddPaymentModal = ({ orderId, due, onClose, onAdded }: Props) => {
+  const formatCents = useFormatCents();
   const { formatMessage, locale: uiLocale } = useIntl();
+  const currency = useCurrency();
   const { toggleNotification } = useNotification();
   const t = (id: string, values?: Record<string, any>) =>
     formatMessage({ id: getTranslation(id) }, values);
@@ -233,7 +231,7 @@ const AddPaymentModal = ({ orderId, due, onClose, onAdded }: Props) => {
                     <TextInput
                       value={amount}
                       inputMode="decimal"
-                      endAction={<span>€</span>}
+                      endAction={<span>{currencySymbol(currency, uiLocale)}</span>}
                       onChange={(e: any) => {
                         setAmount(e.target.value);
                         clear('amount');

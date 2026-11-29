@@ -1,3 +1,4 @@
+import { orderCurrency } from './currency';
 import { normalizeEmail } from './email';
 
 const ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
@@ -22,13 +23,22 @@ export type StoreCreditUsability =
         | 'STORE_CREDIT_EXPIRED'
         | 'STORE_CREDIT_EMAIL_MISMATCH'
         | 'STORE_CREDIT_EMPTY'
-        | 'STORE_CREDIT_VOID';
+        | 'STORE_CREDIT_VOID'
+        | 'STORE_CREDIT_CURRENCY_MISMATCH';
     };
 
 export const storeCreditUsable = (
-  credit: { status: string; balance: number; expiresAt: string | Date | null; emailNormalized: string },
+  credit: {
+    status: string;
+    balance: number;
+    expiresAt: string | Date | null;
+    emailNormalized: string;
+    currency?: string | null;
+  },
   email: string,
-  now: Date
+  now: Date,
+  /** The currency of the order it would pay (checked when given): a credit is never converted. */
+  currency?: string
 ): StoreCreditUsability => {
   // Email first, so a wrong email never reveals the credit's state.
   if (credit.emailNormalized !== normalizeEmail(email)) {
@@ -39,6 +49,9 @@ export const storeCreditUsable = (
     return { ok: false, code: 'STORE_CREDIT_EXPIRED' };
   }
   if (credit.balance <= 0) return { ok: false, code: 'STORE_CREDIT_EMPTY' };
+  if (currency !== undefined && orderCurrency(credit) !== currency) {
+    return { ok: false, code: 'STORE_CREDIT_CURRENCY_MISMATCH' };
+  }
   return { ok: true };
 };
 

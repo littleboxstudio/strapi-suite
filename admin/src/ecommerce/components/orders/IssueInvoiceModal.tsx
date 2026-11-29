@@ -19,7 +19,7 @@ import {
 import { getTranslation } from '../../../core/utils/getTranslation';
 import FetchInvoiceSelection from '../../usecases/orders/fetchInvoiceSelection';
 import IssueInvoice from '../../usecases/orders/issueInvoice';
-import { formatCents } from '../../utils/money';
+import { useFormatCents } from '../../hooks/useCurrency';
 import { apiErrorDetail, apiErrorMessageId, lineDiscountLabel, shouldRenewIdempotencyKey } from '../../utils/orderDetail';
 import { invoiceFailureMessageId, isFailedReplay, isUncertainResult, issuedWarnings } from '../../utils/invoiceForm';
 import {
@@ -85,6 +85,7 @@ const IssueInvoiceModal = ({
   onIssued,
   onRefund,
 }: Props) => {
+  const formatCents = useFormatCents();
   const { formatMessage, formatDate, locale: uiLocale } = useIntl();
   const { toggleNotification } = useNotification();
   const t = (id: string, values?: Record<string, any>, defaultMessage?: string) =>

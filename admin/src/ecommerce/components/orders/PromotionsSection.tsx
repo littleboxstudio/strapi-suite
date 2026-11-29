@@ -7,7 +7,7 @@ import RemovePromotion from '../../usecases/orders/removePromotion';
 import { getTranslation } from '../../../core/utils/getTranslation';
 import EmptyNote from './EmptyNote';
 import RemoveManualDiscount from '../../usecases/orders/removeManualDiscount';
-import { formatCents } from '../../utils/money';
+import { useFormatCents } from '../../hooks/useCurrency';
 import {
   apiErrorMessageId,
   promotionDisplayName,
@@ -81,6 +81,7 @@ const PromotionsSection = ({
   onEdited,
   onAction,
 }: Props) => {
+  const formatCents = useFormatCents();
   const { formatMessage, locale: uiLocale } = useIntl();
   const t = (id: string, values?: Record<string, any>) =>
     formatMessage({ id: getTranslation(id) }, values);
@@ -260,6 +261,7 @@ const RemoveDiscountModal = ({
   onClose: () => void;
   onSaved: (result: EditResult) => void;
 }) => {
+  const formatCents = useFormatCents();
   const { formatMessage, locale } = useIntl();
   const { toggleNotification } = useNotification();
   const t = (id: string, values?: Record<string, any>) => formatMessage({ id: getTranslation(id) }, values);
@@ -329,6 +331,7 @@ const RemovePromotionModal = ({
   onClose: () => void;
   onSaved: (result: EditResult) => void;
 }) => {
+  const formatCents = useFormatCents();
   const { formatMessage, locale } = useIntl();
   const { toggleNotification } = useNotification();
   const t = (id: string, values?: Record<string, any>) => formatMessage({ id: getTranslation(id) }, values);

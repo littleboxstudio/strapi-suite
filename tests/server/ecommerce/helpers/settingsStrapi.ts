@@ -12,6 +12,9 @@ export const UIDS = {
   auditLog: `${P}audit-log`,
   order: `${P}order`,
   orderHistory: `${P}order-history`,
+  payment: `${P}payment`,
+  refund: `${P}refund`,
+  storeCredit: `${P}store-credit`,
 };
 
 type FakeApiToken = {

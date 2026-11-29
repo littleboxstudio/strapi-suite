@@ -1,7 +1,7 @@
 import { useIntl } from 'react-intl';
 import { Box, Flex, Typography } from '@strapi/design-system';
 import { getTranslation } from '../../../core/utils/getTranslation';
-import { formatCents } from '../../utils/money';
+import { useFormatCents } from '../../hooks/useCurrency';
 import { reviewDifference } from '../../utils/orderEditing';
 import type { ShippingReview } from '../../orderTypes';
 import { NOTICE_BACKGROUND, NOTICE_TEXT } from './NoticeBar';
@@ -18,6 +18,7 @@ type Props = {
  * customer still has shipping to pay or is owed a refund (against what was paid). Informative.
  */
 const ShippingReviewSummary = ({ review, quote }: Props) => {
+  const formatCents = useFormatCents();
   const { formatMessage, locale } = useIntl();
   const t = (id: string, values?: Record<string, any>) => formatMessage({ id: getTranslation(id) }, values);
   const money = (cents: number) => formatCents(cents, locale);

@@ -5,6 +5,7 @@ import type {
   StoreSettings,
   StoreSettingsInput,
 } from '../settingsTypes';
+import { DEFAULT_CURRENCY, STORE_CURRENCIES } from './money';
 
 /** ISO 3166-1 alpha-2 country codes. */
 export const COUNTRY_CODES = [
@@ -42,6 +43,8 @@ export type StoreForm = {
   /** Carried through untouched so saving another section never loses the session lifetime. */
   checkoutSessionTtlHours?: number;
   customerAccountsMode: CustomerAccountsMode;
+  /** ISO 4217 code (`STORE_CURRENCIES`). */
+  currency: string;
 };
 
 export function isValidHttpUrl(value: string): boolean {
@@ -121,6 +124,7 @@ export function storeFormFromSettings(settings: StoreSettings): StoreForm {
     timezone: settings.timezone,
     markets: [...settings.markets],
     customerAccountsMode: settings.customerAccountsMode ?? 'GUEST_ONLY',
+    currency: settings.currency ?? DEFAULT_CURRENCY,
     ...(settings.checkoutSessionTtlHours !== undefined && {
       checkoutSessionTtlHours: settings.checkoutSessionTtlHours,
     }),
@@ -137,6 +141,7 @@ export function buildStoreSettingsInput(form: StoreForm): StoreSettingsInput {
     timezone: form.timezone,
     markets: normalizeMarkets(form.markets),
     customerAccountsMode: form.customerAccountsMode,
+    currency: form.currency,
     ...(form.checkoutSessionTtlHours !== undefined && {
       checkoutSessionTtlHours: form.checkoutSessionTtlHours,
     }),
@@ -159,9 +164,35 @@ export function validateStoreForm(form: StoreForm): SettingsFieldError[] {
   if (email !== '' && !isEmail(email)) push('supportEmail', 'invalid_email');
   if (form.timezone === '' || !isTimezone(form.timezone)) push('timezone', 'invalid_timezone');
   if (normalizeMarkets(form.markets).length === 0) push('markets', 'required');
+  if (!(STORE_CURRENCIES as readonly string[]).includes(form.currency)) push('currency', 'invalid_currency');
   if (form.customerAccountsMode !== 'GUEST_ONLY' && form.storefrontUrl.trim() === '')
     push('customerAccountsMode', 'storefront_url_required');
   return errors;
+}
+
+/** Every store currency with its name in `locale` ("Euro", "US Dollar"), sorted by name. */
+export function currencyOptions(locale: string): { code: string; name: string }[] {
+  let names: Intl.DisplayNames | null = null;
+  try {
+    names = new Intl.DisplayNames([locale, 'en'], { type: 'currency' });
+  } catch {
+    names = null;
+  }
+  return STORE_CURRENCIES.map((code) => ({ code, name: names?.of(code) ?? code })).sort((a, b) =>
+    a.name.localeCompare(b.name, locale)
+  );
+}
+
+export type CurrencyLockCode =
+  | 'CURRENCY_LOCKED_ORDERS'
+  | 'CURRENCY_LOCKED_REFUNDS'
+  | 'CURRENCY_LOCKED_STORE_CREDITS';
+
+/** What stops the currency from changing, as the server answers it (`detail` is the count). */
+export function currencyLocks(errors: SettingsFieldError[]): { code: CurrencyLockCode; count: number }[] {
+  return errors
+    .filter((e) => e.path === 'currency' && e.code.startsWith('CURRENCY_LOCKED_'))
+    .map((e) => ({ code: e.code as CurrencyLockCode, count: Number(e.detail) || 0 }));
 }
 
 /** Names of the shipping methods and carriers that still use markets the save tried to remove. */

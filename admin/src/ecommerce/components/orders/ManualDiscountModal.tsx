@@ -13,7 +13,8 @@ import {
 } from '@strapi/design-system';
 import { getTranslation } from '../../../core/utils/getTranslation';
 import AddManualDiscount from '../../usecases/orders/addManualDiscount';
-import { formatCents } from '../../utils/money';
+import { currencySymbol } from '../../utils/money';
+import { useCurrency, useFormatCents } from '../../hooks/useCurrency';
 import { MAX_DISCOUNT_REASON, manualDiscountBase, manualDiscountDraftToInput } from '../../utils/orderEditing';
 import {
   apiErrorMessageId,
@@ -72,7 +73,9 @@ export const ManualDiscountFields = ({
   onValue: (value: string) => void;
   onReason: (reason: string) => void;
 }) => {
+  const formatCents = useFormatCents();
   const { formatMessage, locale } = useIntl();
+  const currency = useCurrency();
   const t = (id: string, values?: Record<string, any>) =>
     formatMessage({ id: getTranslation(id) }, values);
   const codeText = (code: string) =>
@@ -112,7 +115,7 @@ export const ManualDiscountFields = ({
           disabled={busy}
           inputMode="decimal"
           endAction={
-            <Typography textColor="neutral600">{kind === 'PERCENT' ? '%' : '€'}</Typography>
+            <Typography textColor="neutral600">{kind === 'PERCENT' ? '%' : currencySymbol(currency, locale)}</Typography>
           }
           onChange={(e: any) => onValue(e.target.value)}
         />
