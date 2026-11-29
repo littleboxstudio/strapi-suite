@@ -667,3 +667,19 @@ describe('two-step configure helpers', () => {
     ]);
   });
 });
+
+describe('fill all countries texts', () => {
+  const en = require('../../../admin/src/core/translations/en.json');
+  const pt = require('../../../admin/src/core/translations/pt.json');
+  const P = 'littlebox-strapi-suite.ecommerce.settings.manual.fillAll';
+  it('say that a country with zones gets the ranges in its zones with a specific rate', () => {
+    expect(en[`${P}.text`]).toBe(
+      'These weight ranges will replace the ranges of every country of this shipping method. In a country with zones, they go to every zone with a specific rate.'
+    );
+    expect(pt[`${P}.text`]).toBe(
+      'Estes intervalos de peso vão substituir os de todos os países deste método de envio. Num país com zonas, vão para cada zona com tarifa específica.'
+    );
+    expect(en[`${P}.confirmText`]).not.toContain('base');
+    expect(pt[`${P}.confirmText`]).not.toContain('base');
+  });
+});
