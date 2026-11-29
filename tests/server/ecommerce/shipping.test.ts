@@ -426,3 +426,63 @@ describe('EcommerceShippingService', () => {
     });
   });
 });
+
+describe('shippableMarkets', () => {
+  it('a market is shippable with an active manual method that has brackets for it', async () => {
+    const s = setup({
+      countries: ['PT', 'ES', 'FR'],
+      methods: [method(1, { PT: FLAT(300) }), method(2, { ES: FLAT(300) }, { active: false }), { ...method(3, {}), rates: { FR: 500 } }],
+    });
+    expect(await s.shippableMarkets()).toEqual(['PT']);
+  });
+
+  it('manual methods count only while the manual provider is active', async () => {
+    const s = setup({ carriers: [], methods: [method(1, { PT: FLAT(300) })] });
+    expect(await s.shippableMarkets()).toEqual([]);
+  });
+
+  it('an active carrier makes its served markets shippable, inside the store markets', async () => {
+    const s = setup({
+      carriers: ['ctt'],
+      countries: ['PT', 'ES'],
+      runtime: () => ({ config: { markets: ['ES', 'DE'] }, secrets: {}, active: true }),
+    });
+    s.registerCarrierQuoter('ctt', vi.fn(async () => []));
+    expect(await s.shippableMarkets()).toEqual(['ES']);
+  });
+
+  it('an inactive carrier, or one that cannot quote, ships nowhere', async () => {
+    const inactive = setup({
+      carriers: ['ctt'],
+      runtime: () => ({ config: { markets: ['PT'] }, secrets: {}, active: false }),
+    });
+    inactive.registerCarrierQuoter('ctt', vi.fn(async () => []));
+    expect(await inactive.shippableMarkets()).toEqual([]);
+
+    const noQuote = setup({ carriers: ['x'] });
+    noQuote.registerCarrierAdapter('x', { track: async () => [] } as any);
+    expect(await noQuote.shippableMarkets()).toEqual([]);
+  });
+
+  it('keeps the order of the store markets', async () => {
+    const s = setup({ countries: ['FR', 'PT', 'ES'], methods: [method(1, { PT: FLAT(1), FR: FLAT(1), ES: FLAT(1) })] });
+    expect(await s.shippableMarkets()).toEqual(['FR', 'PT', 'ES']);
+  });
+});
+
+describe('storefrontMarkets', () => {
+  it('answers the markets and countries with their shipping flag, in the locale', async () => {
+    const s = setup({ countries: ['PT', 'PT-ISL', 'ES'], methods: [method(1, { PT: FLAT(300) })] });
+    expect(await s.storefrontMarkets('en')).toEqual({
+      countries: [
+        { code: 'PT', name: 'Portugal', shipping: true },
+        { code: 'ES', name: 'Spain', shipping: false },
+      ],
+      markets: [
+        { code: 'PT', country: 'PT', shipping: true },
+        { code: 'PT-ISL', country: 'PT', shipping: false },
+        { code: 'ES', country: 'ES', shipping: false },
+      ],
+    });
+  });
+});

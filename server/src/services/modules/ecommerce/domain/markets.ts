@@ -50,3 +50,51 @@ export function marketOf(
 export function marketCountry(market: string): string {
   return market === ISLANDS_MARKET ? 'PT' : market;
 }
+
+export type StorefrontMarkets = {
+  /** Address countries (ISO), each once, named in the locale, sorted by name. */
+  countries: { code: string; name: string; shipping: boolean }[];
+  /** The store markets in their configured order, with their address country. */
+  markets: { code: string; country: string; shipping: boolean }[];
+};
+
+/** A country's name in `locale`, in English when Intl does not know the locale, else the code. */
+const countryName = (code: string, locale: string): string => {
+  for (const tag of [locale, 'en']) {
+    try {
+      const name = new Intl.DisplayNames([tag], { type: 'region', fallback: 'none' }).of(code);
+      if (name) return name;
+    } catch {
+      // An invalid locale tag: try the next one.
+    }
+  }
+  return code;
+};
+
+/**
+ * What the storefront needs to offer destinations: the markets (with their address country) and
+ * the address countries. `shipping` is true when at least one active shipping method serves the
+ * market (for a country: any of its markets); weight brackets still decide each quote.
+ */
+export function storefrontMarkets(
+  storeMarkets: readonly string[],
+  shippable: ReadonlySet<string>,
+  locale: string
+): StorefrontMarkets {
+  const markets = storeMarkets.map((code) => ({
+    code,
+    country: marketCountry(code),
+    shipping: shippable.has(code),
+  }));
+  const byCountry = new Map<string, boolean>();
+  for (const m of markets) byCountry.set(m.country, (byCountry.get(m.country) ?? false) || m.shipping);
+  const countries = [...byCountry].map(([code, shipping]) => ({ code, name: countryName(code, locale), shipping }));
+  let collator: Intl.Collator;
+  try {
+    collator = new Intl.Collator(locale);
+  } catch {
+    collator = new Intl.Collator('en');
+  }
+  countries.sort((a, b) => collator.compare(a.name, b.name));
+  return { countries, markets };
+}

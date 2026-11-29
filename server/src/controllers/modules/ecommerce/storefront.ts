@@ -107,6 +107,7 @@ const EcommerceStorefrontController = ({ strapi }: { strapi: Core.Strapi }) => {
   const sessions = () => service('EcommerceStorefrontSessionService');
   const checkout = () => service('EcommerceStorefrontCheckoutService');
   const pickup = () => service('EcommercePickupPointService');
+  const shipping = () => service('EcommerceShippingService');
 
   const body = (ctx: any) => asObject(ctx.request?.body);
 
@@ -223,6 +224,14 @@ const EcommerceStorefrontController = ({ strapi }: { strapi: Core.Strapi }) => {
           tag: q.tag,
           locale: await resolveLocale(q.locale),
         }),
+      }));
+    },
+
+    /** GET /markets?locale= : the store markets and address countries, and where shipping exists. */
+    async listMarkets(ctx: any) {
+      if (limited(ctx, 'catalog')) return;
+      return respond(ctx, { notFound: 'NOT_FOUND' }, async () => ({
+        body: await shipping().storefrontMarkets(await resolveLocale(ctx.query?.locale)),
       }));
     },
 

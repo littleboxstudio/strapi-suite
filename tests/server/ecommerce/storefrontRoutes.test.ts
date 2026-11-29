@@ -20,6 +20,7 @@ const EXPECTED: Expected[] = [
   ['GET', '/ecommerce/storefront/cart', 'getCart'],
   ['POST', '/ecommerce/storefront/cart/quote', 'quoteCart'],
   ['GET', '/ecommerce/storefront/shipping/pickup-points', 'pickupPoints'],
+  ['GET', '/ecommerce/storefront/markets', 'listMarkets'],
   ['POST', '/ecommerce/storefront/discounts/apply', 'applyDiscount'],
   ['POST', '/ecommerce/storefront/store-credit/check', 'checkStoreCredit'],
   ['POST', '/ecommerce/storefront/checkout/email-verification', 'requestEmailVerification'],
@@ -48,8 +49,8 @@ const EXPECTED: Expected[] = [
 const TOTAL = EXPECTED.length; // 17 + 17 account routes
 
 describe('storefront content-api routes', () => {
-  it('declares the 34 routes with the handler, auth: false, the BFF policy and the module middleware', () => {
-    expect(TOTAL).toBe(34);
+  it('declares the 35 routes with the handler, auth: false, the BFF policy and the module middleware', () => {
+    expect(TOTAL).toBe(35);
     expect(storefrontRoutes).toHaveLength(TOTAL);
     expect(storefrontRoutes.map((r: any) => [r.method, r.path, r.handler])).toEqual(
       EXPECTED.map(([m, p, h, c]) => [m, p, `${c ?? 'EcommerceStorefrontController'}.${h}`])
@@ -97,8 +98,8 @@ describe('storefront content-api routes', () => {
       expect(r.config.policies).toEqual(['check-api-token']);
       expect(r.config.auth).toBe(false);
     }
-    // Legacy (6) + Stripe webhook (1) + storefront (34).
-    expect(contentApiRoutes).toHaveLength(41);
+    // Legacy (6) + Stripe webhook (1) + storefront (35).
+    expect(contentApiRoutes).toHaveLength(42);
     expect((contentApiRoutes as any[]).filter((r) => r.config.policies.includes('check-storefront-token'))).toHaveLength(
       TOTAL
     );

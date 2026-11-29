@@ -900,6 +900,21 @@ describe('EcommerceStorefrontController', () => {
       expect((await t.call('listCollections', { query: { page: '0' } })).status).toBe(400);
     });
 
+    it('GET /markets answers the markets and countries in the request locale', async () => {
+      const t = setup();
+      const markets = {
+        countries: [{ code: 'PT', name: 'Portugal', shipping: true }],
+        markets: [{ code: 'PT', country: 'PT', shipping: true }],
+      };
+      const storefrontMarkets = vi.fn(async (_locale: string) => markets);
+      t.c.services.EcommerceShippingService.storefrontMarkets = storefrontMarkets;
+      const ctx = await t.call('listMarkets', { query: { locale: 'pt' } });
+      expect(ctx.status).toBe(200);
+      expect(ctx.body).toEqual(markets);
+      expect(storefrontMarkets).toHaveBeenCalledWith('pt');
+      expect((await t.call('listMarkets', { query: { locale: 'xx' } })).status).toBe(400);
+    });
+
     it('GET /products with an unknown locale → 400', async () => {
       const t = setup();
       const ctx = await t.call('listProducts', { query: { locale: 'xx' } });

@@ -7,7 +7,7 @@ import { builtInCarrierAdapters } from './providers/carriers';
 import type { CarrierAdapter, CarrierCallOptions } from './providers/carriers/types';
 import type { ManualMethod, StoreSettings } from './settings';
 import { orderWeightGrams, priceForWeight } from './domain/shippingRates';
-import { marketOf } from './domain/markets';
+import { marketOf, storefrontMarkets, type StorefrontMarkets } from './domain/markets';
 import { DPD_SERVICE_IDS, dpdServedMarkets, readDpdServices } from './domain/dpdServices';
 import type { DpdServiceId } from './domain/dpdServices';
 import { DPD_PORTUGAL_ID } from './providers/definitions/dpd-portugal';
@@ -250,10 +250,43 @@ const EcommerceShippingService = ({ strapi }: { strapi: Core.Strapi }) => {
     return { options, failures };
   };
 
+  /**
+   * The store markets at least one active shipping method serves: an active manual method with
+   * brackets for the market, or an active carrier that quotes for it. Weight brackets still decide
+   * each quote. In the order of the store markets.
+   */
+  const shippableMarkets = async (): Promise<string[]> => {
+    const svc = settings();
+    const [store, active] = await Promise.all([svc.getStoreSettings(), svc.getActiveProviders('carrier')]);
+    const storeMarkets = store.markets ?? [];
+    const served = new Set<string>();
+    if (active.includes('manual')) {
+      for (const m of await svc.listManualMethods()) {
+        if (!m.active) continue;
+        for (const [market, brackets] of Object.entries(m.rates ?? {})) {
+          if (Array.isArray(brackets) && brackets.length) served.add(market);
+        }
+      }
+    }
+    for (const providerId of active.filter((id) => id !== 'manual')) {
+      if (!adapters.get(providerId)?.quote) continue;
+      const runtime = await svc.getRuntime(providerId);
+      if (!runtime?.active) continue;
+      for (const market of carrierMarkets(providerId, runtime, storeMarkets)) served.add(market);
+    }
+    return storeMarkets.filter((market) => served.has(market));
+  };
+
   return {
     registerCarrierQuoter,
     registerCarrierAdapter,
     quote,
+    shippableMarkets,
+    /** The storefront's destinations (GET /markets): markets, countries named in `locale`. */
+    async storefrontMarkets(locale: string): Promise<StorefrontMarkets> {
+      const store = await settings().getStoreSettings();
+      return storefrontMarkets(store.markets ?? [], new Set(await shippableMarkets()), locale);
+    },
     /**
      * The adapter and runtime of an active carrier. With `forShipment` (spec 7) an inactive DPD
      * integration is accepted when its credentials are set, so orders with a service switched off

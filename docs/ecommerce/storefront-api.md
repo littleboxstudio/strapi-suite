@@ -95,6 +95,7 @@ a 1-hour grace; nothing ever cancels an order.
 | GET | `/categories/:slug?locale=` | | `catalog` | `PublicCategoryDetail` |
 | GET | `/collections?page=&pageSize=&locale=` | | `catalog` | `{ results: PublicCollection[], pagination }` |
 | GET | `/collections/:slug?locale=` | | `catalog` | `PublicCollection` |
+| GET | `/markets?locale=` | | `catalog` | `{ countries: { code, name, shipping }[], markets: { code, country, shipping }[] }`: the store markets (`PT-ISL` has `country: "PT"`) and address countries named in the locale; `shipping` = an active method serves it |
 | POST | `/checkout/session` | optional | `session.create` | `201 { token, expiresAt }` or `200 { token: null, expiresAt, reused: true }` |
 | GET | `/cart` | S | `cart.quote` | the stored cart |
 | POST | `/cart/quote` | S | `cart.quote` | cart (0–100 lines; empty → empty quote) → `PublicQuote` |
