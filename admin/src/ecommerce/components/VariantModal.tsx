@@ -23,6 +23,7 @@ import { currencySymbol } from '../utils/money';
 import { useCurrency } from '../hooks/useCurrency';
 import { getTranslation } from '../../core/utils/getTranslation';
 import { Gallery } from './Gallery';
+import { LabelHint } from './LabelHint';
 import SetVariantActive from '../usecases/setVariantActive';
 import { ActionConfirmModal } from './ActionConfirmModal';
 import type { ErrorMap, FormOption, FormVariant } from '../utils/productForm';
@@ -174,11 +175,12 @@ const VariantModal = ({
     field: TextField,
     opts: { required?: boolean; hint?: string; label?: string } = {}
   ) => (
-    <Field.Root name={field} error={errorText(field)} required={opts.required} hint={opts.hint}>
-      <Field.Label>{opts.label ?? t(`ecommerce.product.variant.${field}`)}</Field.Label>
+    <Field.Root name={field} error={errorText(field)} required={opts.required}>
+      <Field.Label action={opts.hint ? <LabelHint text={opts.hint} /> : undefined}>
+        {opts.label ?? t(`ecommerce.product.variant.${field}`)}
+      </Field.Label>
       <TextInput value={draft[field]} onChange={(e: any) => setField(field, e.target.value)} />
       <Field.Error />
-      <Field.Hint />
     </Field.Root>
   );
 
@@ -197,10 +199,22 @@ const VariantModal = ({
         <Modal.Body>
           <Flex direction="column" alignItems="stretch" gap={5}>
             <Grid.Root gap={4}>
-              <Grid.Item col={6} s={12} direction="column" alignItems="stretch">
+              <Grid.Item col={12} s={12} direction="column" alignItems="stretch">
                 {textField('sku', { required: true })}
               </Grid.Item>
-              <Grid.Item col={6} s={12} direction="column" alignItems="stretch">
+              <Grid.Item col={3} s={6} direction="column" alignItems="stretch">
+                {textField('weight')}
+              </Grid.Item>
+              <Grid.Item col={3} s={6} direction="column" alignItems="stretch">
+                {textField('width')}
+              </Grid.Item>
+              <Grid.Item col={3} s={6} direction="column" alignItems="stretch">
+                {textField('height')}
+              </Grid.Item>
+              <Grid.Item col={3} s={6} direction="column" alignItems="stretch">
+                {textField('depth')}
+              </Grid.Item>
+              <Grid.Item col={3} s={6} direction="column" alignItems="stretch">
                 {draft.id === undefined
                   ? textField('stock', { required: true })
                   : textField('stock', {
@@ -209,7 +223,7 @@ const VariantModal = ({
                       hint: t('ecommerce.product.variant.currentStock.hint'),
                     })}
               </Grid.Item>
-              <Grid.Item col={4} s={12} direction="column" alignItems="stretch">
+              <Grid.Item col={3} s={6} direction="column" alignItems="stretch">
                 <Field.Root name="tax" error={taxError} required>
                   <Field.Label>{t('ecommerce.product.variant.tax')}</Field.Label>
                   <Flex gap={2} alignItems="flex-start">
@@ -251,54 +265,18 @@ const VariantModal = ({
                   <Field.Error />
                 </Field.Root>
               </Grid.Item>
-              <Grid.Item col={4} s={12} direction="column" alignItems="stretch">
+              <Grid.Item col={3} s={6} direction="column" alignItems="stretch">
                 {textField('price', {
                   required: true,
                   hint: t('ecommerce.product.variant.price.hint'),
                 })}
               </Grid.Item>
-              <Grid.Item col={4} s={12} direction="column" alignItems="stretch">
+              <Grid.Item col={3} s={6} direction="column" alignItems="stretch">
                 {textField('compareAtPrice', {
                   hint: t('ecommerce.product.variant.compareAtPrice.hint'),
                 })}
               </Grid.Item>
-              <Grid.Item col={3} s={6} direction="column" alignItems="stretch">
-                {textField('weight')}
-              </Grid.Item>
-              <Grid.Item col={3} s={6} direction="column" alignItems="stretch">
-                {textField('width')}
-              </Grid.Item>
-              <Grid.Item col={3} s={6} direction="column" alignItems="stretch">
-                {textField('height')}
-              </Grid.Item>
-              <Grid.Item col={3} s={6} direction="column" alignItems="stretch">
-                {textField('depth')}
-              </Grid.Item>
             </Grid.Root>
-
-            <Flex direction="column" alignItems="stretch" gap={2}>
-              {/* Same style as the field labels (Field.Label: pi, bold). */}
-              <Typography variant="pi" fontWeight="bold" textColor="neutral800">
-                {t('ecommerce.product.variant.gallery')}
-              </Typography>
-              <Typography variant="pi" textColor="neutral600">
-                {t('ecommerce.product.variant.gallery.hint')}
-              </Typography>
-              {draft.id !== undefined ? (
-                <Gallery
-                  owner={{ variantId: draft.id }}
-                  images={draft.images}
-                  onChange={(images) => {
-                    setDraft((d) => ({ ...d, images }));
-                    if (draft.id !== undefined) onImagesChange(draft.id, images);
-                  }}
-                />
-              ) : (
-                <Typography variant="pi" textColor="neutral500">
-                  {t('ecommerce.product.gallery.saveFirst')}
-                </Typography>
-              )}
-            </Flex>
 
             {options.length > 0 && (
               <>
@@ -361,6 +339,30 @@ const VariantModal = ({
                 </Flex>
               </>
             )}
+
+            <Flex direction="column" alignItems="stretch" gap={2}>
+              {/* Same style as the field labels (Field.Label: pi, bold). */}
+              <Typography variant="pi" fontWeight="bold" textColor="neutral800">
+                {t('ecommerce.product.variant.gallery')}
+              </Typography>
+              <Typography variant="pi" textColor="neutral600">
+                {t('ecommerce.product.variant.gallery.hint')}
+              </Typography>
+              {draft.id !== undefined ? (
+                <Gallery
+                  owner={{ variantId: draft.id }}
+                  images={draft.images}
+                  onChange={(images) => {
+                    setDraft((d) => ({ ...d, images }));
+                    if (draft.id !== undefined) onImagesChange(draft.id, images);
+                  }}
+                />
+              ) : (
+                <Typography variant="pi" textColor="neutral500">
+                  {t('ecommerce.product.gallery.saveFirst')}
+                </Typography>
+              )}
+            </Flex>
           </Flex>
         </Modal.Body>
         <Modal.Footer>
