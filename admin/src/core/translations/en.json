@@ -202,7 +202,7 @@
   "littlebox-strapi-suite.modal.input.name": "Name",
   "littlebox-strapi-suite.modal.handler.button": "Save",
   "littlebox-strapi-suite.tabs.ctb.content-type.label": "Tabs",
-  "littlebox-strapi-suite.tabs.ctb.content-type.description": "Organize the fields of this content type in tabs. Fields in a tab are returned by the REST API inside a property named after the tab.",
+  "littlebox-strapi-suite.tabs.ctb.content-type.description": "Organize the fields of this content type in tabs. Fields in a tab are returned by the REST API inside a property named after the tab. A tab with a template is shown (and its required fields checked) only when the document uses that template.",
   "littlebox-strapi-suite.tabs.ctb.field.label": "Tab",
   "littlebox-strapi-suite.tabs.ctb.field.description": "Tab where this field is shown. Fields without a tab are always visible.",
   "littlebox-strapi-suite.tabs.ctb.field.none": "None (always visible)",
@@ -3054,5 +3054,12 @@
   "littlebox-strapi-suite.ecommerce.settings.errors.zone_rates_only": "This country has shipping zones: set a rate for each zone instead.",
   "littlebox-strapi-suite.ecommerce.settings.errors.no_store": "This zone has no store, so it cannot have a rate.",
   "littlebox-strapi-suite.ecommerce.settings.errors.postal_code_not_in_zone": "This postal code is not in this zone.",
-  "littlebox-strapi-suite.ecommerce.settings.errors.outside_zones": "This postal code is in none of the country's shipping zones."
+  "littlebox-strapi-suite.ecommerce.settings.errors.outside_zones": "This postal code is in none of the country's shipping zones.",
+  "littlebox-strapi-suite.tabs.ctb.template.label": "Template",
+  "littlebox-strapi-suite.tabs.ctb.template.none": "All templates",
+  "littlebox-strapi-suite.tabs.ctb.field.template.label": "Template",
+  "littlebox-strapi-suite.tabs.ctb.field.template.description": "Show this field only when the document uses this template (Page Attributes). A field in a tab with a template follows the tab.",
+  "littlebox-strapi-suite.tabs.ctb.field.template.none": "None (all templates)",
+  "littlebox-strapi-suite.tabs.ctb.field.required.label": "Required in its template",
+  "littlebox-strapi-suite.tabs.ctb.field.required.description": "For a field bound to a template (its own or its tab's): required only when the document uses that template. Strapi's Required is moved here when you save."
 }

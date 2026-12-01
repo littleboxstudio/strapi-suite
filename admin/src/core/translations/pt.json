@@ -2837,5 +2837,13 @@
   "littlebox-strapi-suite.ecommerce.settings.errors.zone_rates_only": "Este país tem zonas de entrega: defina o preço de cada zona.",
   "littlebox-strapi-suite.ecommerce.settings.errors.no_store": "Esta zona não tem lojas, por isso não pode ter preço.",
   "littlebox-strapi-suite.ecommerce.settings.errors.postal_code_not_in_zone": "Este código postal não pertence a esta zona.",
-  "littlebox-strapi-suite.ecommerce.settings.errors.outside_zones": "Este código postal não pertence a nenhuma zona de entrega do país."
+  "littlebox-strapi-suite.ecommerce.settings.errors.outside_zones": "Este código postal não pertence a nenhuma zona de entrega do país.",
+  "littlebox-strapi-suite.tabs.ctb.template.label": "Template",
+  "littlebox-strapi-suite.tabs.ctb.template.none": "Todos os templates",
+  "littlebox-strapi-suite.tabs.ctb.field.template.label": "Template",
+  "littlebox-strapi-suite.tabs.ctb.field.template.description": "Mostra este campo só quando o documento usa este template (Page Attributes). Um campo numa tab com template segue a tab.",
+  "littlebox-strapi-suite.tabs.ctb.field.template.none": "Nenhum (todos os templates)",
+  "littlebox-strapi-suite.tabs.ctb.field.required.label": "Obrigatório no seu template",
+  "littlebox-strapi-suite.tabs.ctb.field.required.description": "Para um campo ligado a um template (o seu ou o da tab): obrigatório só quando o documento usa esse template. O Required do Strapi passa para aqui ao guardar.",
+  "littlebox-strapi-suite.tabs.ctb.content-type.description": "Organize os campos deste tipo de conteúdo em tabs. Os campos de uma tab são devolvidos pela API REST dentro de uma propriedade com o nome da tab. Uma tab com template só aparece (e os seus campos obrigatórios só são verificados) quando o documento usa esse template."
 }

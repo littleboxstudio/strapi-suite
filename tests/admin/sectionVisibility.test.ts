@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { describe, it, expect, beforeEach } from 'vitest';
-import { applySectionVisibility } from '../../admin/src/editView/sectionVisibility';
+import { applySectionVisibility, panelOf } from '../../admin/src/editView/sectionVisibility';
 
 function panel(inner = '') {
   return `<div class="panel"><div class="row">${inner}</div></div>`;
@@ -38,9 +38,21 @@ describe('applySectionVisibility', () => {
     expect(panels().map((p) => p.style.display)).toEqual(['', '', 'none', '', '', 'none', 'none']);
   });
 
-  it('devolve null e não esconde nada quando a barra não existe', () => {
+  it('sem barra (só campos ligados a template), encontra o painel pelos outros marcadores', () => {
+    container.querySelector('[data-ltb-tabs-bar]')!.closest('.panel')!.remove();
+    expect(applySectionVisibility(marker('a'), false)).toBe(container);
+    expect(panels().map((p) => p.style.display)).toEqual(['', 'none', 'none', 'none', '', '']);
+  });
+
+  it('devolve null e não esconde nada quando o marcador está sozinho', () => {
     container.querySelector('[data-ltb-tabs-bar]')!.remove();
+    marker('b').remove();
     expect(applySectionVisibility(marker('a'), false)).toBeNull();
     expect(panels().every((p) => p.style.display === '')).toBe(true);
+  });
+
+  it('panelOf devolve o painel de um marcador (para a barra se esconder)', () => {
+    const bar = container.querySelector('[data-ltb-tabs-bar]') as HTMLElement;
+    expect(panelOf(bar)).toBe(panels()[1]);
   });
 });

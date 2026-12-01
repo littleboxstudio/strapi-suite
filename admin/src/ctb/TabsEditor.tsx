@@ -21,6 +21,8 @@ import {
   Field,
   Flex,
   IconButton,
+  SingleSelect,
+  SingleSelectOption,
   TextInput,
   Typography,
 } from '@strapi/design-system';
@@ -28,6 +30,7 @@ import { Drag, Plus, Trash } from '@strapi/icons';
 import { useIntl } from 'react-intl';
 import { getTranslation } from '../core/utils/getTranslation';
 import { LtbTab, generateTabId, padTabs, readTabs, TABS_PLUGIN_KEY } from '../core/utils/tabs';
+import { useTemplates } from './useTemplates';
 
 type IntlMessage = { id: string; defaultMessage: string; values?: Record<string, string | number> };
 
@@ -40,13 +43,19 @@ type TabsEditorProps = {
   onChange: (event: { target: { name: string; value: (LtbTab | null)[] } }) => void;
 };
 
+const NO_TEMPLATE = '__none__';
+
 const TabRow = ({
   tab,
+  templates,
   onRename,
+  onTemplateChange,
   onRemove,
 }: {
   tab: LtbTab;
+  templates: { uid: string; name: string }[];
   onRename: (name: string) => void;
+  onTemplateChange: (template: string | undefined) => void;
   onRemove: () => void;
 }) => {
   const { formatMessage } = useIntl();
@@ -85,6 +94,32 @@ const TabRow = ({
             onChange={(event: React.ChangeEvent<HTMLInputElement>) => onRename(event.target.value)}
           />
         </Box>
+        {templates.length > 0 && (
+          <Box style={{ width: 220 }}>
+            <SingleSelect
+              aria-label={formatMessage({
+                id: getTranslation('tabs.ctb.template.label'),
+                defaultMessage: 'Template',
+              })}
+              value={tab.template ?? NO_TEMPLATE}
+              onChange={(next: string | number) =>
+                onTemplateChange(String(next) === NO_TEMPLATE ? undefined : String(next))
+              }
+            >
+              <SingleSelectOption value={NO_TEMPLATE}>
+                {formatMessage({
+                  id: getTranslation('tabs.ctb.template.none'),
+                  defaultMessage: 'All templates',
+                })}
+              </SingleSelectOption>
+              {templates.map((template) => (
+                <SingleSelectOption key={template.uid} value={template.uid}>
+                  {template.name}
+                </SingleSelectOption>
+              ))}
+            </SingleSelect>
+          </Box>
+        )}
         <IconButton
           type="button"
           variant="ghost"
@@ -104,6 +139,7 @@ const TabRow = ({
 const TabsEditor = ({ name, value, error, intlLabel, description, onChange }: TabsEditorProps) => {
   const { formatMessage } = useIntl();
   const tabs = readTabs({ [TABS_PLUGIN_KEY]: { tabs: value } });
+  const templates = useTemplates();
   const sensors = useSensors(useSensor(PointerSensor, { activationConstraint: { distance: 4 } }));
 
   const change = (next: LtbTab[]) => onChange({ target: { name, value: padTabs(next, value) } });
@@ -152,6 +188,16 @@ const TabsEditor = ({ name, value, error, intlLabel, description, onChange }: Ta
               <TabRow
                 key={tab.id}
                 tab={tab}
+                templates={templates}
+                onTemplateChange={(template) =>
+                  // '' rather than no key: the builder merges values with lodash `merge`, which
+                  // would keep the previous template. `readTabs` ignores it and the save drops it.
+                  change(
+                    tabs.map((current) =>
+                      current.id === tab.id ? { ...current, template: template ?? '' } : current
+                    )
+                  )
+                }
                 onRename={(tabName) =>
                   change(
                     tabs.map((current) =>

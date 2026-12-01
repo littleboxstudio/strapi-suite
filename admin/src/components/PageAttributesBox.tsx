@@ -19,6 +19,7 @@ import PageAttributeUpdated from '../core/events/pageAttributeUpdated';
 import DocumentCustomFieldStarted from '../core/events/documentCustomFieldStarted';
 import config from '../core/config';
 import DangerModal from './DangerModal';
+import { templateStore } from '../editView/templateStore';
 
 const PageAttributesBox = ({ document }: any) => {
   const { formatMessage } = useIntl();
@@ -165,7 +166,15 @@ const PageAttributesBox = ({ document }: any) => {
     }
   }, [selectedParent, parents]);
 
+  // The tabs and fields bound to a template follow the chosen template, saved or not. They name
+  // it by its uid, the same in every database (the document stores the documentId).
   React.useEffect(() => {
+    templateStore.set(selectedTemplate === -1 ? null : templates[selectedTemplate]?.uid ?? null);
+  }, [selectedTemplate, templates]);
+
+  React.useEffect(() => {
+    // Another document: nothing is shown for a template until its attributes are read.
+    setSelectedTemplate(-1);
     fectchAttributes();
     fetchTemplates();
     fetchParents();

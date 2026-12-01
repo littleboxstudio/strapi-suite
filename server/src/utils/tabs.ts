@@ -15,6 +15,8 @@ const SYSTEM_KEYS = [
 export interface LtbTab {
   id: string;
   name: string;
+  /** Template (Page Attributes) the tab belongs to: shown and validated only with it. */
+  template?: string;
 }
 
 export interface TabGroup {
@@ -37,7 +39,72 @@ export function toTabKey(name: string): string {
 export function readTabs(pluginOptions: unknown): LtbTab[] {
   const tabs = (pluginOptions as any)?.[TABS_PLUGIN_KEY]?.tabs;
   if (!Array.isArray(tabs)) return [];
-  return tabs.filter((tab) => tab && typeof tab.id === 'string' && typeof tab.name === 'string');
+  return tabs
+    .filter((tab) => tab && typeof tab.id === 'string' && typeof tab.name === 'string')
+    .map((tab) =>
+      typeof tab.template === 'string' && tab.template !== ''
+        ? { id: tab.id, name: tab.name, template: tab.template }
+        : { id: tab.id, name: tab.name }
+    );
+}
+
+/** Template (Page Attributes) a field is bound to without a tab, or null. */
+export function readAttributeTemplate(attribute: unknown): string | null {
+  const id = (attribute as any)?.pluginOptions?.[TABS_PLUGIN_KEY]?.template;
+  return typeof id === 'string' && id !== '' ? id : null;
+}
+
+/**
+ * A field bound to a template (through its tab or its own) cannot use Strapi's `required`, which is
+ * always checked: the plugin keeps it as `required` in its options and checks it only when the
+ * field's template is the document's.
+ */
+export function isTemplateRequired(attribute: unknown): boolean {
+  return (attribute as any)?.pluginOptions?.[TABS_PLUGIN_KEY]?.required === true;
+}
+
+/** The templates a field needs to be shown: its tab's and its own (none: always shown). */
+export function fieldTemplates(attribute: unknown, tabsById: Map<string, LtbTab>): string[] {
+  const tabId = readAttributeTabId(attribute);
+  const tabTemplate = tabId ? tabsById.get(tabId)?.template : undefined;
+  const own = readAttributeTemplate(attribute);
+  return [tabTemplate, own].filter((t): t is string => typeof t === 'string');
+}
+
+export function isFieldShown(
+  attribute: unknown,
+  tabsById: Map<string, LtbTab>,
+  template: string | null
+): boolean {
+  return fieldTemplates(attribute, tabsById).every((t) => t === template);
+}
+
+/** The template-required fields shown with `template`, in attribute order. */
+export function templateRequiredFields(
+  attributes: Record<string, unknown>,
+  tabs: LtbTab[],
+  template: string | null
+): string[] {
+  const byId = new Map(tabs.map((tab) => [tab.id, tab]));
+  return Object.entries(attributes)
+    .filter(([, attribute]) => isTemplateRequired(attribute) && isFieldShown(attribute, byId, template))
+    .map(([name]) => name);
+}
+
+/**
+ * Whether a value leaves a required field empty, as Strapi sees it: nothing, an empty text, an
+ * empty list (media, repeatable components, dynamic zones, blocks, relations) or a relation count
+ * of zero (`{ count }`, as populated with `count: true`).
+ */
+export function isEmptyValue(attribute: unknown, value: unknown): boolean {
+  if (value === null || value === undefined) return true;
+  if (typeof value === 'string') return value === '';
+  if (Array.isArray(value)) return value.length === 0;
+  const type = (attribute as any)?.type;
+  if (type === 'relation' && typeof value === 'object' && 'count' in (value as any)) {
+    return Number((value as any).count) === 0;
+  }
+  return false;
 }
 
 export function readAttributeTabId(attribute: unknown): string | null {

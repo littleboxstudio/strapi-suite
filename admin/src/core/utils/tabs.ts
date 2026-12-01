@@ -6,6 +6,8 @@ export const TABS_SECTION_FIELD_TYPE = 'ltb-tab-section';
 export interface LtbTab {
   id: string;
   name: string;
+  /** Template (Page Attributes) the tab belongs to: shown and validated only with it. */
+  template?: string;
 }
 
 export type LayoutField = { name: string; attribute?: unknown; [key: string]: unknown };
@@ -30,7 +32,54 @@ export function generateTabId(): string {
 export function readTabs(pluginOptions: unknown): LtbTab[] {
   const tabs = (pluginOptions as any)?.[TABS_PLUGIN_KEY]?.tabs;
   if (!Array.isArray(tabs)) return [];
-  return tabs.filter((tab) => tab && typeof tab.id === 'string' && typeof tab.name === 'string');
+  return tabs
+    .filter((tab) => tab && typeof tab.id === 'string' && typeof tab.name === 'string')
+    .map((tab) =>
+      typeof tab.template === 'string' && tab.template !== ''
+        ? { id: tab.id, name: tab.name, template: tab.template }
+        : { id: tab.id, name: tab.name }
+    );
+}
+
+/** Template (Page Attributes) a field is bound to without a tab, or null. */
+export function readAttributeTemplate(attribute: unknown): string | null {
+  const id = (attribute as any)?.pluginOptions?.[TABS_PLUGIN_KEY]?.template;
+  return typeof id === 'string' && id !== '' ? id : null;
+}
+
+/** Required only when the field's template is the document's (kept by the plugin, not by Strapi). */
+export function isTemplateRequired(attribute: unknown): boolean {
+  return (attribute as any)?.pluginOptions?.[TABS_PLUGIN_KEY]?.required === true;
+}
+
+/** The templates a field needs to be shown: its tab's and its own (none: always shown). */
+export function fieldTemplates(attribute: unknown, tabsById: Map<string, LtbTab>): string[] {
+  const tabId = readAttributeTabId(attribute);
+  const tabTemplate = tabId ? tabsById.get(tabId)?.template : undefined;
+  const own = readAttributeTemplate(attribute);
+  return [tabTemplate, own].filter((t): t is string => typeof t === 'string');
+}
+
+/** The tabs shown with `template`: those without a template and those of that template. */
+export function visibleTabs<T extends LtbTab>(tabs: T[], template: string | null): T[] {
+  return tabs.filter((tab) => !tab.template || tab.template === template);
+}
+
+export type SectionCondition = {
+  tabKey: string | null;
+  tabTemplate: string | null;
+  template: string | null;
+};
+
+/** A layout section is shown when its tab is the active one and the template it needs is chosen. */
+export function isSectionVisible(
+  section: SectionCondition,
+  activeTab: string | null,
+  template: string | null
+): boolean {
+  if (section.tabKey && section.tabKey !== activeTab) return false;
+  if (section.tabTemplate && section.tabTemplate !== template) return false;
+  return !section.template || section.template === template;
 }
 
 /**
@@ -94,11 +143,39 @@ function omitPluginKey(pluginOptions: Record<string, unknown>) {
   return rest;
 }
 
-function cleanAttribute(attribute: any, validIds: Set<string>) {
-  if (!attribute?.pluginOptions || !(TABS_PLUGIN_KEY in attribute.pluginOptions)) return attribute;
-  const id = readAttributeTabId(attribute);
-  if (id && validIds.has(id)) return attribute;
-  return { ...attribute, pluginOptions: omitPluginKey(attribute.pluginOptions) };
+/**
+ * Tidies a field's plugin options: drops a tab that no longer exists (keeping the field's own
+ * template), drops blank values, and moves `required` to where it is checked. Strapi's `required`
+ * is always checked, so a field bound to a template (through its tab or its own) keeps it in the
+ * plugin options instead, checked only with that template; a field no longer bound gets it back.
+ */
+function cleanAttribute(attribute: any, tabsById: Map<string, LtbTab>) {
+  const options = attribute?.pluginOptions?.[TABS_PLUGIN_KEY];
+  const hasOptions = !!attribute?.pluginOptions && TABS_PLUGIN_KEY in attribute.pluginOptions;
+  if (!hasOptions && attribute?.required !== true) return attribute;
+
+  const next: Record<string, unknown> = {};
+  const tab = readAttributeTabId(attribute);
+  if (tab && tabsById.has(tab)) next.tab = tab;
+  const template = readAttributeTemplate(attribute);
+  if (template) next.template = template;
+  const bound = fieldTemplates({ pluginOptions: { [TABS_PLUGIN_KEY]: next } }, tabsById).length > 0;
+  const wantsRequired = attribute.required === true || options?.required === true;
+
+  if (!hasOptions && !bound) return attribute;
+  if (bound && wantsRequired) next.required = true;
+
+  const result: any = { ...attribute };
+  if (bound && attribute.required === true) result.required = false;
+  if (!bound && options?.required === true) result.required = true;
+  const rest = hasOptions ? omitPluginKey(attribute.pluginOptions) : attribute.pluginOptions;
+  result.pluginOptions = Object.keys(next).length ? { ...rest, [TABS_PLUGIN_KEY]: next } : rest;
+  if (result.pluginOptions === undefined) delete result.pluginOptions;
+
+  const same =
+    result.required === attribute.required &&
+    JSON.stringify(result.pluginOptions ?? null) === JSON.stringify(attribute.pluginOptions ?? null);
+  return same ? attribute : result;
 }
 
 export function cleanContentTypeSchema<T>(schema: T): T {
@@ -106,7 +183,7 @@ export function cleanContentTypeSchema<T>(schema: T): T {
   if (!current || typeof current !== 'object') return schema;
 
   const tabs = readTabs(current.pluginOptions);
-  const validIds = new Set(tabs.map((tab) => tab.id));
+  const tabsById = new Map(tabs.map((tab) => [tab.id, tab]));
   let changed = false;
   const next: any = { ...current };
 
@@ -115,7 +192,7 @@ export function cleanContentTypeSchema<T>(schema: T): T {
     if (tabs.length === 0) {
       next.pluginOptions = omitPluginKey(current.pluginOptions);
       changed = true;
-    } else if (!Array.isArray(storedTabs) || storedTabs.length !== tabs.length) {
+    } else if (JSON.stringify(storedTabs) !== JSON.stringify(tabs)) {
       next.pluginOptions = {
         ...current.pluginOptions,
         [TABS_PLUGIN_KEY]: { ...current.pluginOptions[TABS_PLUGIN_KEY], tabs },
@@ -125,7 +202,7 @@ export function cleanContentTypeSchema<T>(schema: T): T {
   }
 
   const clean = (attribute: any) => {
-    const cleaned = cleanAttribute(attribute, validIds);
+    const cleaned = cleanAttribute(attribute, tabsById);
     if (cleaned !== attribute) changed = true;
     return cleaned;
   };

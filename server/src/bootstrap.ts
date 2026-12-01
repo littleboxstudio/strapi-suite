@@ -20,6 +20,7 @@ import { subscribeNotifications } from './services/modules/ecommerce/notificatio
 import { subscribeStripeSessionRetirement } from './services/modules/ecommerce/stripePayments';
 import { startRetentionSweep } from './services/modules/ecommerce/retentionSweep';
 import { bootDuplicate } from './services/modules/duplicate/boot';
+import { createTemplateRequiredMiddleware } from './utils/templateRequired';
 
 const bootstrap = async ({ strapi }: { strapi: Core.Strapi }) => {
   const config: LtbConfigs = strapi.config.get(`plugin::${PLUGIN_ID}`);
@@ -191,6 +192,9 @@ const bootstrap = async ({ strapi }: { strapi: Core.Strapi }) => {
     }
     return next();
   });
+
+  // Fields required only with their template (tabs or fields bound to a Page Attributes template).
+  strapi.documents.use(createTemplateRequiredMiddleware(strapi));
 
   // Image field: validates values and deletes the field's files that no value uses any more.
   const imageField = strapi.plugin(PLUGIN_ID).service('ImageFieldModuleService');
