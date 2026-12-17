@@ -248,11 +248,11 @@ export type OrderLine = {
   pending: number;
   /** The pending units that can ship now: all once nothing is owed, else the paid ones. */
   shippable?: number;
-  /**
-   * shipped − returnedQuantity, and at most quantity − returnedQuantity − refundCredited (plan 15).
-   */
+  /** shipped − physicallyReturned: units that may still come back (a return is goods only). */
   returnable: number;
-  /** Units credited by live REFUND credit notes: never returnable (absent on older servers). */
+  /** Units that came back (returns), whatever was refunded (absent on older servers). */
+  physicallyReturned?: number;
+  /** Units credited by live REFUND credit notes (absent on older servers). */
   refundCredited?: number;
 };
 
@@ -507,6 +507,8 @@ export type Order = {
   shipments: ShipmentView[];
   /** Oldest first. */
   returns: ReturnView[];
+  /** Returned units no refund gives back yet: the "return to refund" notice (absent on older servers). */
+  returnsToRefund?: number;
   shipping: OrderShipping;
   promotions: OrderPromotion[];
   /** Codes entered at checkout with their status, applied or not (absent on older servers). */
@@ -1142,6 +1144,10 @@ export type RefundView = {
   storeCredit: { id: number } | null;
   /** INVOICED refunds (plan 15): the invoiced elements it gives back, with their stored values. */
   items?: RefundItem[];
+  /** INVOICED refunds (2026-12-17): units not invoiced it gave back. */
+  lines?: { orderLineId: number; quantity: number; value: number }[];
+  /** INVOICED refunds (2026-12-17): shipping lines not invoiced it gave back. */
+  shipping?: { shippingLineId: number; value: number }[];
 };
 
 /** An element of an INVOICED refund: whole units of an invoice line, valued when it was created. */
@@ -1168,6 +1174,33 @@ export type RefundPreview = {
   limits?: Record<RefundScope, RefundLimits>;
   /** The elements an INVOICED refund may pick, with their available values (absent on older servers). */
   invoicedElements?: { invoices: RefundElementInvoice[] };
+  /**
+   * Elements not invoiced (2026-12-17): units of lines no invoice holds (valued by the quote) and
+   * shipping lines not invoiced; `shippingNeedsInvoice`: shipping left to invoice (billing active).
+   */
+  uninvoicedElements?: {
+    lines: RefundUninvoicedLine[];
+    shipping: { shippingLineId: number; name: string; value: number }[];
+    shippingNeedsInvoice: boolean;
+  };
+  /** Returned units no refund gives back yet, per order line: preselected on a refund of a return. */
+  returnedToRefund?: { orderLineId: number; quantity: number }[];
+};
+
+/** A line no invoice holds whose units a refund may give back (they leave the order). */
+export type RefundUninvoicedLine = {
+  orderLineId: number;
+  sku: string;
+  name: string;
+  option: string | null;
+  /** Units left on the order. */
+  available: number;
+};
+
+/** The value of units not invoiced a refund would give back (server quote). */
+export type RefundLinesQuote = {
+  value: number;
+  lines: { orderLineId: number; quantity: number; value: number }[];
 };
 
 export type RefundLimits = {
@@ -1226,6 +1259,10 @@ export type CreateRefundInput = {
   scope?: RefundScope;
   /** INVOICED: the chosen elements; `amount` is their sum. */
   items?: { invoiceId: number; index: number; quantity: number }[];
+  /** INVOICED: units of lines no invoice holds; they leave the order (2026-12-17). */
+  lines?: { orderLineId: number; quantity: number }[];
+  /** INVOICED: shipping lines not invoiced, whole (billing not active only). */
+  shipping?: { shippingLineId: number }[];
   /** One per opening of the refund modal. */
   idempotencyKey: string;
 };
@@ -1431,11 +1468,14 @@ export type ReturnItemView = {
 
 export type ReturnView = {
   id: number;
+  /** PHYSICAL: goods only (2026-12-17); null: registered before, it also lowered the total. */
+  kind?: 'PHYSICAL' | null;
   items: ReturnItemView[];
+  /** The units' value at their price (information only on PHYSICAL returns). */
   grossValue: number;
-  /** The order discount share taken back by the return. */
+  /** Legacy returns: the order discount share taken back by the return (0 on PHYSICAL ones). */
   discountShare: number;
-  /** grossValue − discountShare: what the return entitles the customer to. */
+  /** Legacy returns: what the return entitled the customer to (0 on PHYSICAL ones). */
   refundableValue: number;
   reason: string | null;
   notes: string | null;

@@ -29,6 +29,7 @@ import {
   type InvoiceDraft,
 } from '../../../server/src/services/modules/ecommerce/providers/billing';
 import { setupCommerce, testIssueAll, UIDS, type Commerce } from './helpers/commerceSetup';
+import { registerLegacyReturn } from './helpers/legacyReturn';
 import { toShippingCountries } from './helpers/shippingCountries';
 
 const address = {
@@ -1305,15 +1306,8 @@ describe('EcommerceInvoiceService credit notes', () => {
       },
       'user:1'
     );
-    await c.services.EcommerceReturnService.register(
-      id,
-      {
-        lines: [{ orderLineId: lineId, quantity, restock: false }],
-        reason: 'Damaged',
-        idempotencyKey: `r-${id}`,
-      },
-      'user:1'
-    );
+    // A return registered before 2026-12-17: the RETURN credit note credits its units.
+    await registerLegacyReturn(c, id, [{ orderLineId: lineId, quantity }], `r-${id}`);
   };
   const correction = (key: string, reason = 'Wrong data') => ({
     creditType: 'CORRECTION',
@@ -1870,11 +1864,7 @@ describe('returns of invoiced products (C1): the refund is the RETURN credit not
       { lines: [{ orderLineId: a, quantity: 1 }], method: { mode: 'MANUAL', carrierName: 'CTT' }, notifyCustomer: false, idempotencyKey: 's1' },
       'user:1'
     );
-    const registered = await c.services.EcommerceReturnService.register(
-      id,
-      { lines: [{ orderLineId: a, quantity: 1, restock: false }], reason: 'Damaged', idempotencyKey: 'r1' },
-      'user:1'
-    );
+    const registered = await registerLegacyReturn(c, id, [{ orderLineId: a, quantity: 1 }], 'r1');
     expect(registered.return).toMatchObject({ grossValue: 10000, discountShare: 2000, refundableValue: 8000 });
     expect(registered.refundable).toBe(8000);
     expect(orderRow(c, id)).toMatchObject({ orderDiscount: 0, total: 10500 });
@@ -1947,11 +1937,7 @@ describe('elements reserved by an INVOICED refund without a credit note (plan 15
     );
     const preview = await inv.creditNotePreview(inv1.id);
     expect(preview.creditable[0]).toBe(500);
-    const registered = await c.services.EcommerceReturnService.register(
-      id,
-      { lines: [{ orderLineId: lineId, quantity: 1, restock: false }], reason: 'Damaged', idempotencyKey: 'r1' },
-      'user:1'
-    );
+    const registered = await registerLegacyReturn(c, id, [{ orderLineId: lineId, quantity: 1 }], 'r1');
     expect(registered.return).toMatchObject({ grossValue: 600, discountShare: 100, refundableValue: 500 });
     const returnNote = await inv.issueCreditNote(
       inv1.id,

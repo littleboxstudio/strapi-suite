@@ -226,8 +226,10 @@ function historyDetail(entry: OrderHistoryItem, t: Translate, money: (cents: num
   if (entry.type !== 'RETURN_REGISTERED') return null;
   const lines = field(entry.newValue, 'lines');
   const amount = field(entry.newValue, 'refundableValue');
-  if (!Array.isArray(lines) || !isNumber(amount)) return null;
+  if (!Array.isArray(lines)) return null;
   const units = lines.reduce((sum, l) => sum + (isNumber(field(l, 'quantity')) ? (field(l, 'quantity') as number) : 0), 0);
+  // A return is goods only since 2026-12-17 (no value); older ones show what they approved.
+  if (!isNumber(amount)) return t('ecommerce.orders.history.returnUnits', { units });
   return t('ecommerce.orders.history.return', { units, amount: money(amount) });
 }
 

@@ -14,8 +14,8 @@ export type OrderModalState = {
 };
 
 export type OrderModalEvent =
-  /** A toolbar button. Ignored while a request is in flight. */
-  | { type: 'OPEN'; action: ToolbarAction }
+  /** A toolbar button (or a notice: `initial` prefills the refund). Ignored while a request is in flight. */
+  | { type: 'OPEN'; action: ToolbarAction; initial?: RefundInitial }
   /** "Refund now" after a return: the return modal hands over to the refund modal with a prefill. */
   | { type: 'HAND_OFF_REFUND'; initial: RefundInitial }
   /** A modal asks to close (Cancel, Escape, overlay, Done). Only the open modal, and not mid-request. */
@@ -37,7 +37,12 @@ export function orderModalReducer(state: OrderModalState, event: OrderModalEvent
   switch (event.type) {
     case 'OPEN':
       if (state.submitting) return state;
-      return { modal: event.action, key: state.key + 1, submitting: false };
+      return {
+        modal: event.action,
+        key: state.key + 1,
+        ...(event.initial ? { refundInitial: event.initial } : {}),
+        submitting: false,
+      };
     case 'HAND_OFF_REFUND':
       if (state.modal !== 'REGISTER_RETURN' || state.submitting) return state;
       return { modal: 'REFUND', key: state.key + 1, refundInitial: event.initial, submitting: false };

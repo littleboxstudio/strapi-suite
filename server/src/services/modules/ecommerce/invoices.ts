@@ -43,6 +43,7 @@ import {
   type RefundCreditLineOption,
 } from './domain/creditNotes';
 import {
+  creditableAmountOf,
   offersRefundElements,
   refundItemsOf,
   refundReservationDocs,
@@ -1497,10 +1498,10 @@ const EcommerceInvoiceService = ({ strapi }: { strapi: Core.Strapi }) => {
     const { refund, orderId } = await loadRefund(Number(rawRefundId));
     const billing = await billingStatus();
     const state = await orders().computeOrderState(orderId);
-    const base = { refund: { id: refund.id, amount: num(refund.amount) } };
+    const base = { refund: { id: refund.id, amount: creditableAmountOf(refund) } };
     const none = { invoices: [], selected: [] };
     // A units-only refund (gift units, amount 0) has nothing to credit.
-    const reason: RefundCreditNoteOptions['reason'] = !refundStillCounts(refund) || !(num(refund.amount) > 0)
+    const reason: RefundCreditNoteOptions['reason'] = !refundStillCounts(refund) || !(creditableAmountOf(refund) > 0)
       ? 'REFUND_NOT_CREDITABLE'
       : (await hasCreditNote(refund))
         ? 'REFUND_HAS_CREDIT_NOTE'
@@ -1569,7 +1570,7 @@ const EcommerceInvoiceService = ({ strapi }: { strapi: Core.Strapi }) => {
       runtime,
       async () => {
         const { refund } = await loadRefund(refundId);
-        if (!refundStillCounts(refund) || !(num(refund.amount) > 0)) throw invalid('refund', 'REFUND_NOT_CREDITABLE');
+        if (!refundStillCounts(refund) || !(creditableAmountOf(refund) > 0)) throw invalid('refund', 'REFUND_NOT_CREDITABLE');
         if (await hasCreditNote(refund)) throw invalid('refund', 'REFUND_HAS_CREDIT_NOTE');
         const state = await orders().computeOrderState(orderId);
         if (state.order.orderStatus === 'ARCHIVED') throw notAvailable();
@@ -1631,7 +1632,7 @@ const EcommerceInvoiceService = ({ strapi }: { strapi: Core.Strapi }) => {
           throw invalid('items', 'CREDIT_EXCEEDS_INVOICE');
         }
         const total = picked.reduce((s, p) => s + p.value, 0);
-        if (total !== num(refund.amount)) {
+        if (total !== creditableAmountOf(refund)) {
           throw new EcommerceValidationError('Invalid credit note', [
             { path: 'items', code: 'CREDIT_TOTAL_DIFFERS', detail: String(total) },
           ]);

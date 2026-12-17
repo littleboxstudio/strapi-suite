@@ -265,10 +265,22 @@ describe('EcommerceRefundService.create', () => {
     expect(refundsOf(c)).toHaveLength(0);
   });
 
-  it('REFUND is not available without an excess', async () => {
+  it('an EXCESS refund is refused without an excess', async () => {
     const c = setupCommerce();
     const orderId = await createOrder(c);
     await payManual(c, orderId, 4500);
+    // REFUND is offered (elements not invoiced, 2026-12-17), but there is no excess to give back.
+    expect(
+      await codesOf(
+        c.refunds.create(orderId, { method: 'MANUAL_TRANSFER', amount: 1, reason: 'OTHER', idempotencyKey: 'x' }, actor)
+      )
+    ).toEqual(['exceeds_refundable']);
+  });
+
+  it('REFUND is not available on a partly paid order', async () => {
+    const c = setupCommerce();
+    const orderId = await createOrder(c);
+    await payManual(c, orderId, 1000);
     expect(
       await codesOf(
         c.refunds.create(orderId, { method: 'MANUAL_TRANSFER', amount: 1, reason: 'OTHER', idempotencyKey: 'x' }, actor)
@@ -572,8 +584,15 @@ describe('preview and list', () => {
       hasStripe: true,
       limits: {
         EXCESS: { refundable: 1000, moneyRefundable: 1000, stripeRefundable: 1000 },
-        INVOICED: { refundable: 0, moneyRefundable: 0, stripeRefundable: 0 },
+        // The elements not invoiced (2 × 2000 + 500 shipping, 2026-12-17), Stripe up to its payment.
+        INVOICED: { refundable: 4500, moneyRefundable: 4500, stripeRefundable: 2000 },
       },
+      uninvoicedElements: {
+        lines: [{ orderLineId: 1, sku: 'SH-M', name: 'Shirt', option: null, available: 2 }],
+        shipping: [{ shippingLineId: 1, name: 'Standard', value: 500 }],
+        shippingNeedsInvoice: false,
+      },
+      returnedToRefund: [],
     });
   });
 

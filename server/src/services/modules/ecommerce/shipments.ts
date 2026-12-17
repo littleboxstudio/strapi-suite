@@ -1267,7 +1267,7 @@ const EcommerceShipmentService = ({ strapi }: { strapi: Core.Strapi }) => {
       const lineById = new Map(state.lines.map((l) => [l.id, l]));
       for (const item of shipmentItemsOf(row)) {
         const l = lineById.get(item.orderLineId);
-        if (l && l.shipped - item.quantity < l.returnedQuantity) {
+        if (l && l.shipped - item.quantity < l.physicallyReturned) {
           throw invalid('lines', 'SHIPMENT_HAS_RETURNS');
         }
       }

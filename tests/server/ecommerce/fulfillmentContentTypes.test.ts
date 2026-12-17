@@ -10,7 +10,7 @@ const names: Record<string, string[]> = {
     'externalId', 'labelRef', 'labelAvailable', 'deliveryStatus', 'deliverySource', 'shippedAt', 'deliveredAt',
     'cancelledAt', 'idempotencyKey', 'actor', 'error', 'metadata'],
   'shipment-event': ['shipment', 'order', 'type', 'code', 'description', 'occurredAt', 'source', 'actor', 'uniqueKey'],
-  'order-return': ['order', 'items', 'grossValue', 'discountShare', 'refundableValue', 'reason', 'notes',
+  'order-return': ['order', 'kind', 'refundId', 'cancelledAt', 'items', 'grossValue', 'discountShare', 'refundableValue', 'reason', 'notes',
     'idempotencyKey', 'actor'],
   invoice: ['order', 'provider', 'kind', 'documentType', 'status', 'externalId', 'number', 'series', 'total', 'lines',
     'customerData', 'creditedInvoice', 'idempotencyKey', 'ourReference', 'issuedAt', 'error', 'actor', 'metadata'],

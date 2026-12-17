@@ -122,7 +122,7 @@ describe('EcommerceReturnService.register', () => {
     expect(stockOf(c)).toBe(49);
   });
 
-  it('a return with restock puts stock back, lowers the total and makes the value refundable', async () => {
+  it('a return with restock puts stock back and records the goods only: no total, no refundable value', async () => {
     const { c, returns } = setup();
     const { id, lineId } = await paidOrder(c);
     await ship(c, id, lineId, 3);
@@ -138,9 +138,10 @@ describe('EcommerceReturnService.register', () => {
       order: id,
     });
     expect(res.return).toMatchObject({
+      kind: 'PHYSICAL',
       grossValue: 2000,
       discountShare: 0,
-      refundableValue: 2000,
+      refundableValue: 0,
       reason: 'Damaged',
       actor: 'user:1',
       items: [
@@ -154,15 +155,19 @@ describe('EcommerceReturnService.register', () => {
         },
       ],
     });
-    expect(res.refundable).toBe(2000);
-    expect(orderRow(c, id).total).toBe(before - 2000);
+    expect(res.refundable).toBe(0);
+    expect(orderRow(c, id).total).toBe(before);
+    expect(c.tables[UIDS.orderLine].find((l) => l.id === lineId).returnedQuantity).toBe(0);
 
     const view = await c.orders.get(id);
-    expect(view.summary.excess).toBe(2000);
+    expect(view.summary.excess).toBe(0);
+    expect(view.paymentStatus).toBe('PAID');
+    // Refunding the returned unit is a separate act: the REFUND action offers it.
     expect(view.availableActions).toContain('REFUND');
-    expect(view.lines[0]).toMatchObject({ returnedQuantity: 1, returnable: 2 });
+    expect(view.returnsToRefund).toBe(1);
+    expect(view.lines[0]).toMatchObject({ returnedQuantity: 0, physicallyReturned: 1, returnable: 2 });
     expect(view.returns).toEqual([
-      expect.objectContaining({ id: res.return.id, refundableValue: 2000 }),
+      expect.objectContaining({ id: res.return.id, kind: 'PHYSICAL', refundableValue: 0 }),
     ]);
   });
 
@@ -175,7 +180,7 @@ describe('EcommerceReturnService.register', () => {
     expect(b.return.id).toBe(a.return.id);
     expect(c.tables[UIDS.orderReturn]).toHaveLength(1);
     expect(movements(c, 'RETURN_RESTOCK')).toHaveLength(1);
-    expect(c.tables[UIDS.orderLine].find((l) => l.id === lineId).returnedQuantity).toBe(1);
+    expect((await c.orders.get(id)).lines[0].physicallyReturned).toBe(1);
     expect(c.events.filter((e) => e.type === 'RETURN_REGISTERED')).toHaveLength(1);
   });
 
@@ -202,24 +207,16 @@ describe('EcommerceReturnService.register', () => {
     expect(orderRow(c, id).fulfillmentStatus).toBe('FULFILLED');
   });
 
-  it('takes the order discount share out of the stored orderDiscount', async () => {
+  it('changes neither the stored order discount nor the totals', async () => {
     const { c, returns } = setup();
     // subtotal 6000, order discount 600, total 5900.
     const { id, lineId } = await paidOrder(c, { orderDiscount: 600 });
     await ship(c, id, lineId, 3);
 
     const res = await returns.register(id, ret(lineId, 1, true), 'user:1');
-    expect(res.return).toMatchObject({
-      grossValue: 2000,
-      discountShare: 200,
-      refundableValue: 1800,
-    });
-    expect(orderRow(c, id)).toMatchObject({
-      subtotal: 4000,
-      orderDiscount: 400,
-      total: 4100,
-    });
-    expect(res.refundable).toBe(1800);
+    expect(res.return).toMatchObject({ grossValue: 2000, discountShare: 0, refundableValue: 0 });
+    expect(orderRow(c, id)).toMatchObject({ subtotal: 6000, orderDiscount: 600, total: 5900 });
+    expect(res.refundable).toBe(0);
   });
 
   it('preview gives the value register will record, and writes nothing', async () => {
@@ -229,9 +226,9 @@ describe('EcommerceReturnService.register', () => {
     const before = JSON.stringify(orderRow(c, id));
     const preview = await returns.preview(id, [{ orderLineId: lineId, quantity: 1, restock: true }]);
     expect(preview).toEqual({
-      refundableValue: 1800,
-      discountShare: 200,
-      // Per line, the units' value before the order discount share (taken off the total).
+      refundableValue: 0,
+      discountShare: 0,
+      // Per line, the units' value (information only: a return moves no money).
       items: [{ orderLineId: lineId, quantity: 1, value: 2000 }],
     });
     expect(JSON.stringify(orderRow(c, id))).toBe(before);
@@ -303,14 +300,15 @@ describe('EcommerceReturnService.register', () => {
     expect(h[0].actor).toBe('user:1');
     expect(h[0].newValue).toMatchObject({
       returnId: res.return.id,
-      lines: [{ orderLineId: lineId, quantity: 2, restock: false, value: 4000 }],
-      refundableValue: 4000,
+      lines: [{ orderLineId: lineId, quantity: 2, restock: false }],
     });
+    // A return moves no money: its history carries no value.
+    expect(h[0].newValue).not.toHaveProperty('refundableValue');
     const ev = c.events.filter((e) => e.type === 'RETURN_REGISTERED');
     expect(ev).toHaveLength(1);
     expect(ev[0]).toMatchObject({
       orderId: id,
-      payload: { returnId: res.return.id, refundableValue: 4000 },
+      payload: { returnId: res.return.id, refundableValue: 0 },
     });
     expect(res.return.notes).toBe('box crushed');
     expect(await returns.listForOrder(id)).toEqual([res.return]);
@@ -330,7 +328,7 @@ describe('EcommerceReturnService.register', () => {
     expect(stockOf(c)).toBe(50);
   });
 
-  it('a multi-line return: one movement per line, restock per line, discount share across lines', async () => {
+  it('a multi-line return: one movement per line, restock per line, the order untouched', async () => {
     const { c, returns } = setup();
     c.tables[UIDS.variant].push({
       id: 11,
@@ -381,8 +379,8 @@ describe('EcommerceReturnService.register', () => {
     );
     expect(res.return).toMatchObject({
       grossValue: 4000,
-      discountShare: 400,
-      refundableValue: 3600,
+      discountShare: 0,
+      refundableValue: 0,
       items: [
         { orderLineId: b, quantity: 2, restock: false, value: 2000 },
         { orderLineId: a, quantity: 1, restock: true, value: 2000 },
@@ -399,7 +397,7 @@ describe('EcommerceReturnService.register', () => {
     ]);
     expect(stockOf(c)).toBe(48);
     expect(c.tables[UIDS.variant].find((v) => v.id === 11).stock).toBe(18);
-    expect(orderRow(c, id)).toMatchObject({ subtotal: 4000, orderDiscount: 400 });
+    expect(orderRow(c, id)).toMatchObject({ subtotal: 8000, orderDiscount: 800 });
   });
 
   it('a second return with another key reads the returned quantity under the order lock', async () => {
@@ -420,7 +418,7 @@ describe('EcommerceReturnService.register', () => {
       await codesOf(returns.register(id, ret(lineId, 2, true, { idempotencyKey: 'r2' }), 'user:1'))
     ).toEqual(['QUANTITY_EXCEEDS_RETURNABLE']);
     expect(c.tables[UIDS.orderReturn]).toHaveLength(1);
-    expect(c.tables[UIDS.orderLine].find((l) => l.id === lineId).returnedQuantity).toBe(2);
+    expect((await c.orders.get(id)).lines[0].physicallyReturned).toBe(2);
     expect(movements(c, 'RETURN_RESTOCK')).toHaveLength(1);
   });
 
@@ -497,27 +495,27 @@ describe('units a REFUND credit note credited (plan 15)', () => {
     return { c, returns, id, lineId };
   };
 
-  it('a single-unit line refunded and credited cannot be returned (UNITS_REFUND_CREDITED)', async () => {
+  it('a unit refunded and credited can still come back (a return is goods only), with nothing left to refund', async () => {
     const { c, returns, id, lineId } = await creditedUnit();
     const view = await c.orders.get(id);
     expect(view.lines.find((l: any) => l.id === lineId)).toMatchObject({
       shipped: 1,
       returnedQuantity: 0,
       refundCredited: 1,
-      returnable: 0,
+      returnable: 1,
     });
-    expect(await codesOf(returns.preview(id, ret(lineId, 1, true).lines))).toEqual(['UNITS_REFUND_CREDITED']);
-    expect(await codesOf(returns.register(id, ret(lineId, 1, true), 'user:1'))).toEqual(['UNITS_REFUND_CREDITED']);
-    expect(c.tables[UIDS.orderReturn]).toEqual([]);
+    await returns.register(id, ret(lineId, 1, true), 'user:1');
+    expect(c.tables[UIDS.orderReturn]).toHaveLength(1);
+    // The refund already gave the unit back: no "return to refund" notice.
+    expect((await c.orders.get(id)).returnsToRefund).toBe(0);
   });
 
-  it('a refund without a credit note reserves its units: they cannot be returned either', async () => {
+  it('a refund without a credit note covers its units too: a return of them is not to refund', async () => {
     const { c, returns, id, lineId } = await creditedUnit('NONE');
     const view = await c.orders.get(id);
-    expect(view.lines.find((l: any) => l.id === lineId)).toMatchObject({ refundCredited: 1, returnable: 0 });
-    expect(await codesOf(returns.preview(id, ret(lineId, 1, true).lines))).toEqual(['UNITS_REFUND_CREDITED']);
-    expect(await codesOf(returns.register(id, ret(lineId, 1, true), 'user:1'))).toEqual(['UNITS_REFUND_CREDITED']);
-    expect(c.tables[UIDS.orderReturn]).toEqual([]);
+    expect(view.lines.find((l: any) => l.id === lineId)).toMatchObject({ refundCredited: 1, returnable: 1 });
+    await returns.register(id, ret(lineId, 1, true), 'user:1');
+    expect((await c.orders.get(id)).returnsToRefund).toBe(0);
   });
 
   it('a refund with its credit note counts its units once', async () => {

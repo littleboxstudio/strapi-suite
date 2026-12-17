@@ -201,7 +201,8 @@ const RegisterReturnModal = ({ order, canRefund, onClose, onRefundNow }: Props) 
 
   if (result) {
     const r = result.return;
-    const showRefund = canRefund && result.refundable > 0;
+    // A return is goods only (2026-12-17): refunding it is a separate act, offered right away.
+    const showRefund = canRefund && order.availableActions.includes('REFUND');
     return (
       <Modal.Root open onOpenChange={(next: boolean) => !next && onClose(true)}>
         <Modal.Content style={{ maxWidth: 760, width: '100%' }}>
@@ -257,16 +258,9 @@ const RegisterReturnModal = ({ order, canRefund, onClose, onRefundNow }: Props) 
                 <Typography variant="sigma" textColor="neutral600">
                   {t('ecommerce.orders.returns.summaryTitle')}
                 </Typography>
-                <Table colCount={2} rowCount={4}>
+                <Table colCount={2} rowCount={1}>
                   <Tbody>
-                    {[
-                      { label: t('ecommerce.orders.returns.gross'), amount: r.grossValue, strong: false },
-                      ...(r.discountShare > 0
-                        ? [{ label: t('ecommerce.orders.returns.discountShare'), amount: -r.discountShare, strong: false }]
-                        : []),
-                      { label: t('ecommerce.orders.returns.refundableValue'), amount: r.refundableValue, strong: true },
-                      { label: t('ecommerce.orders.returns.refundableNow'), amount: result.refundable, strong: false },
-                    ].map((line) => (
+                    {[{ label: t('ecommerce.orders.returns.gross'), amount: r.grossValue, strong: true }].map((line) => (
                       <Tr key={line.label}>
                         <Td>
                           <Typography textColor="neutral800" fontWeight={line.strong ? 'bold' : undefined}>
@@ -285,7 +279,7 @@ const RegisterReturnModal = ({ order, canRefund, onClose, onRefundNow }: Props) 
               </Flex>
               <NoticeBar
                 wrap
-                text={t(result.refundable > 0 ? 'ecommerce.orders.returns.refundHint' : 'ecommerce.orders.returns.nothingToRefund')}
+                text={t(showRefund ? 'ecommerce.orders.returns.refundHint' : 'ecommerce.orders.returns.nothingToRefund')}
               />
             </Flex>
           </Modal.Body>
@@ -295,9 +289,8 @@ const RegisterReturnModal = ({ order, canRefund, onClose, onRefundNow }: Props) 
             </Button>
             {showRefund && (
               <Button variant="secondary"
-                onClick={() =>
-                  onRefundNow({ reason: 'RETURN', amount: Math.min(r.refundableValue, result.refundable) })
-                }
+                // The refund modal preselects the returned units no refund gives back yet.
+                onClick={() => onRefundNow({ reason: 'RETURN' })}
               >
                 {t('ecommerce.orders.returns.refundNow')}
               </Button>
@@ -309,10 +302,11 @@ const RegisterReturnModal = ({ order, canRefund, onClose, onRefundNow }: Props) 
   }
 
   const estimate = estimatedReturnValue(form, order.lines);
-  // The exact value comes from the server (the same rule the return is registered with); the
-  // local estimate shows meanwhile, or if the preview cannot be had.
-  const value = preview && preview.key === previewKey ? preview.result.refundableValue : estimate;
-  const share = preview && preview.key === previewKey ? preview.result.discountShare : 0;
+  // The units' value, for information (a return moves no money): the server's, else the estimate.
+  const value =
+    preview && preview.key === previewKey
+      ? preview.result.items.reduce((sum, i) => sum + i.value, 0)
+      : estimate;
 
   return (
     <Modal.Root open onOpenChange={(next: boolean) => !next && !saving && onClose(false)}>
@@ -397,7 +391,7 @@ const RegisterReturnModal = ({ order, canRefund, onClose, onRefundNow }: Props) 
                           <Typography textColor="neutral800">{line.shipped}</Typography>
                         </Td>
                         <Td style={FIT_CELL}>
-                          <Typography textColor="neutral800">{line.returnedQuantity}</Typography>
+                          <Typography textColor="neutral800">{line.physicallyReturned ?? line.returnedQuantity}</Typography>
                         </Td>
                         <Td style={FIT_CELL}>
                           <Flex direction="column" alignItems="flex-start">
@@ -457,11 +451,9 @@ const RegisterReturnModal = ({ order, canRefund, onClose, onRefundNow }: Props) 
             <Box padding={3} background="neutral100" hasRadius>
               <Flex direction="column" alignItems="stretch" gap={1}>
                 {row(t('ecommerce.orders.returns.estimate'), money(value), true)}
-                {share > 0 && (
-                  <Typography variant="pi" textColor="neutral600">
-                    {t('ecommerce.orders.returns.estimateHint', { amount: money(share) })}
-                  </Typography>
-                )}
+                <Typography variant="pi" textColor="neutral600">
+                  {t('ecommerce.orders.returns.estimateHint')}
+                </Typography>
               </Flex>
             </Box>
             {errors.form && <Typography textColor="danger600">{codeText(errors.form)}</Typography>}
@@ -481,7 +473,6 @@ const RegisterReturnModal = ({ order, canRefund, onClose, onRefundNow }: Props) 
         title={t('ecommerce.orders.returns.confirm.title')}
         text={t('ecommerce.orders.returns.confirm.text', {
           units: previewLines.reduce((n, l) => n + l.quantity, 0),
-          amount: money(value),
         })}
         confirmLabel={t('ecommerce.orders.returns.submit')}
         cancelLabel={t('ecommerce.orders.returns.cancel')}

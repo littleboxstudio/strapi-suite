@@ -54,6 +54,7 @@ import type {
   RefundCreditNoteInput,
   RefundCreditNoteOptions,
   RefundPreview,
+  RefundLinesQuote,
   RefundView,
   RegisterReturnInput,
   ReturnPreview,
@@ -152,6 +153,7 @@ export default interface EcommerceOrdersGateway {
 
   // Refunds (read: orders.read; write: refunds.manage)
   fetchRefundPreview(orderId: number): Promise<RefundPreview>;
+  quoteRefundLines(orderId: number, lines: { orderLineId: number; quantity: number }[]): Promise<RefundLinesQuote>;
   fetchRefunds(orderId: number): Promise<RefundView[]>;
   createRefund(orderId: number, input: CreateRefundInput): Promise<RefundView[]>;
   resumeRefund(refundId: number): Promise<RefundView>;
@@ -421,6 +423,13 @@ export class EcommerceOrdersGatewayHttp implements EcommerceOrdersGateway {
 
   async fetchRefundPreview(orderId: number): Promise<RefundPreview> {
     return this.httpClient.get(`${this.orders}/${orderId}/refunds/preview`);
+  }
+
+  async quoteRefundLines(
+    orderId: number,
+    lines: { orderLineId: number; quantity: number }[]
+  ): Promise<RefundLinesQuote> {
+    return this.httpClient.post(`${this.orders}/${orderId}/refunds/quote`, { lines });
   }
 
   async fetchRefunds(orderId: number): Promise<RefundView[]> {

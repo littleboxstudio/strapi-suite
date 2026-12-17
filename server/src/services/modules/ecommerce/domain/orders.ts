@@ -230,11 +230,13 @@ export const shippedQuantities = (shipments: ShipmentLike[]): Map<number, number
  * with none relevant, the order is FULFILLED once something shipped, else UNFULFILLED.
  */
 export const deriveFulfillmentStatus = (
-  lines: { id: number; quantity: number; refundCredited?: number }[],
+  lines: { id: number; quantity: number; refundCredited?: number; returnedQuantity?: number }[],
   shipped: Map<number, number>
 ): FulfillmentStatus => {
-  const toShip = (l: { quantity: number; refundCredited?: number }) =>
-    Math.max(0, l.quantity - Math.max(0, l.refundCredited ?? 0));
+  // Units taken out of the order (`returnedQuantity`: a refund of units not invoiced, or a return
+  // registered before the 2026-12-17 design) never ship either.
+  const toShip = (l: { quantity: number; refundCredited?: number; returnedQuantity?: number }) =>
+    Math.max(0, l.quantity - Math.max(0, l.returnedQuantity ?? 0) - Math.max(0, l.refundCredited ?? 0));
   const anyShipped = lines.some((l) => l.quantity > 0 && (shipped.get(l.id) ?? 0) > 0);
   const relevant = lines.filter((l) => toShip(l) > 0);
   if (relevant.length === 0) return anyShipped ? 'FULFILLED' : 'UNFULFILLED';
@@ -285,6 +287,11 @@ export type AvailableActionsInput = {
   invoicedRefundable?: number;
   /** Gift units (invoiced elements valued 0) are left: a units-only INVOICED refund is possible. */
   unitsOnlyRefundable?: boolean;
+  /**
+   * Elements not invoiced a refund may give back (design 2026-12-17: units no invoice holds,
+   * shipping not invoiced without billing), with money held.
+   */
+  elementsRefundable?: boolean;
 };
 
 /** Returns actions in a stable order: SHIP, CANCEL, REFUND, ADD_PAYMENT,
@@ -298,7 +305,10 @@ export const availableActions = (input: AvailableActionsInput): OrderActionKey[]
   const settled = due === 0 && (input.summary.paid > 0 || input.summary.orderTotal === 0);
   if (open && (settled ? input.hasUnshippedQuantity : !!input.hasPaidUnshippedQuantity)) actions.push('SHIP');
   if (open) actions.push('CANCEL');
-  if (excess > 0 || (open && ((input.invoicedRefundable ?? 0) > 0 || !!input.unitsOnlyRefundable))) {
+  if (
+    excess > 0 ||
+    (open && ((input.invoicedRefundable ?? 0) > 0 || !!input.unitsOnlyRefundable || !!input.elementsRefundable))
+  ) {
     actions.push('REFUND');
   }
   if (open && due > 0) actions.push('ADD_PAYMENT', 'SEND_PAYMENT_INSTRUCTIONS');

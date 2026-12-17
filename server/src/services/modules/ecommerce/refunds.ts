@@ -16,8 +16,12 @@ import {
   moneyCapacity,
   refundableAmount,
   refundItemsOf,
+  refundLinesOf,
+  refundShippingOf,
   validateRefundRequest,
   type RefundItem,
+  type RefundLine,
+  type RefundShipping,
   type RefundSource,
 } from './domain/refunds';
 import { refundCreditLine, type CreditOptions } from './domain/creditNotes';
@@ -25,6 +29,7 @@ import type { InvoiceDoc } from './domain/invoiceSelection';
 import type { RefundElementInvoice } from './invoices';
 import type { OrderHistoryEntry } from './orderHistory';
 import type { OrderState } from './orders';
+import type { RemovableLine, RemovalQuote } from './returns';
 import type { ProviderRuntime } from './providers/registry';
 import type {
   IssueStoreCreditInput,
@@ -33,6 +38,7 @@ import type {
   StoreCreditView,
 } from './storeCredits';
 import { orderCurrency } from './domain/currency';
+import { returnedToRefund as returnedToRefundOf } from './domain/fulfillment';
 
 export const REFUND_METHODS = ['MANUAL_TRANSFER', 'STORE_CREDIT', 'STRIPE'] as const;
 export type RefundMethod = (typeof REFUND_METHODS)[number];
@@ -58,6 +64,13 @@ export type CreateRefundInput = {
    * whole SHIPPING line (quantity 1) of the order's ISSUED invoices. Ignored for EXCESS.
    */
   items?: { invoiceId: number; index: number; quantity: number }[] | null;
+  /**
+   * INVOICED (design 2026-12-17): units of order lines no invoice holds; they leave the order
+   * (`EcommerceReturnService.applyRemoval`).
+   */
+  lines?: { orderLineId: number; quantity: number }[] | null;
+  /** INVOICED (design 2026-12-17): shipping lines not invoiced, whole (billing not active only). */
+  shipping?: { shippingLineId: number }[] | null;
   reason: string;
   description?: string | null;
   /** MANUAL_TRANSFER: the transfer reference. */
@@ -104,6 +117,10 @@ export type RefundView = {
   creditNoteId: number | null;
   /** INVOICED refunds (plan 15): the elements it gave back, with their values; empty for legacy ones. */
   items: RefundItem[];
+  /** INVOICED refunds (design 2026-12-17): units not invoiced it gave back. */
+  lines: RefundLine[];
+  /** INVOICED refunds (design 2026-12-17): shipping lines not invoiced it gave back. */
+  shipping: RefundShipping[];
   /**
    * Whether Remove is offered (plan 15), with the remove rules: INVOICED and COMPLETED, no credit
    * note, order not archived, not STRIPE, and for STORE_CREDIT its own credit unused. Set by
@@ -140,6 +157,18 @@ export type RefundPreview = {
    * OPEN.
    */
   invoicedElements: { invoices: RefundElementInvoice[] };
+  /**
+   * Elements not invoiced (design 2026-12-17): units of lines no invoice holds (valued through
+   * `quote`), and shipping lines not invoiced while billing is not active. `shippingNeedsInvoice`:
+   * shipping is left to invoice while billing is active (invoice it first to refund it).
+   */
+  uninvoicedElements: {
+    lines: RemovableLine[];
+    shipping: { shippingLineId: number; name: string; value: number }[];
+    shippingNeedsInvoice: boolean;
+  };
+  /** Units of returns no refund covers yet, per order line: the modal selects them first. */
+  returnedToRefund: { orderLineId: number; quantity: number }[];
 };
 
 type Collector = { emit(e: any): void; flush(): Promise<void> };
@@ -184,6 +213,8 @@ export const toRefundView = (r: any): RefundView => {
     scope: r.scope === 'INVOICED' ? 'INVOICED' : 'EXCESS',
     creditNoteId: creditNoteIdOf(r),
     items: r.scope === 'INVOICED' ? (refundItemsOf(r) ?? []) : [],
+    lines: r.scope === 'INVOICED' ? refundLinesOf(r) : [],
+    shipping: r.scope === 'INVOICED' ? refundShippingOf(r) : [],
     status: r.status,
     amount: num(r.amount),
     currency: orderCurrency(r),
@@ -274,6 +305,28 @@ const EcommerceRefundService = ({ strapi }: { strapi: Core.Strapi }) => {
   const history = (): { record(entry: OrderHistoryEntry): Promise<void> } =>
     service('EcommerceOrderHistoryService');
   const events = (): { collector(): Collector } => service('EcommerceEventBus');
+  const returns = (): {
+    removableLines(state: OrderState): RemovableLine[];
+    quoteRemoval(state: OrderState, raw: unknown): RemovalQuote;
+    applyRemoval(
+      orderId: number,
+      refundId: number,
+      lines: { orderLineId: number; quantity: number }[],
+      actor: string
+    ): Promise<void>;
+    syncRemoval(
+      orderId: number,
+      refund: any,
+      actor: string
+    ): Promise<'applied' | 'reverted' | 'unchanged' | 'conflict'>;
+  } => service('EcommerceReturnService');
+  const shippingOffers = (
+    state: OrderState,
+    billingProviderId: string | null
+  ): { shippingLineId: number; value: number }[] =>
+    service('EcommerceOrderService').uninvoicedShippingOffers(state.invoicing, state.refunds, billingProviderId);
+  const billingProvider = async (): Promise<string | null> =>
+    (await service('EcommerceInvoiceService').billingStatus())?.providerId ?? null;
   const invoices = (): {
     refundElements(
       orderId: number,
@@ -318,9 +371,16 @@ const EcommerceRefundService = ({ strapi }: { strapi: Core.Strapi }) => {
   });
 
   /** An INVOICED refund's elements, for its history entries. */
-  const historyItems = (r: any): { items?: RefundItem[] } => {
-    const items = r.scope === 'INVOICED' ? refundItemsOf(r) : null;
-    return items ? { items } : {};
+  const historyItems = (r: any): { items?: RefundItem[]; lines?: RefundLine[]; shipping?: RefundShipping[] } => {
+    if (r.scope !== 'INVOICED') return {};
+    const items = refundItemsOf(r);
+    const lines = refundLinesOf(r);
+    const shipping = refundShippingOf(r);
+    return {
+      ...(items ? { items } : {}),
+      ...(lines.length ? { lines } : {}),
+      ...(shipping.length ? { shipping } : {}),
+    };
   };
 
   const historyValue = (r: any) => ({
@@ -336,6 +396,24 @@ const EcommerceRefundService = ({ strapi }: { strapi: Core.Strapi }) => {
   });
 
   /** The limits of each scope: EXCESS from the excess, INVOICED from the invoiced value (plan 15). */
+  /**
+   * What the elements not invoiced may give back at most (design 2026-12-17): all units of the lines
+   * no invoice holds, valued together, and the shipping lines not invoiced (billing not active).
+   */
+  const uninvoicedValue = (state: OrderState, billingProviderId: string | null): number => {
+    // Only on an order paid in full (as the REFUND action): the money held covers the total.
+    const held = state.summary.net - state.inFlightRefunds;
+    if (state.order.orderStatus !== 'OPEN' || held <= 0 || held < state.summary.total) return 0;
+    const lines = returns().removableLines(state);
+    const units = lines.length
+      ? returns().quoteRemoval(
+          state,
+          lines.map((l) => ({ orderLineId: l.orderLineId, quantity: l.available }))
+        ).value
+      : 0;
+    return units + shippingOffers(state, billingProviderId).reduce((s, x) => s + x.value, 0);
+  };
+
   const refundContext = async (state: OrderState) => {
     const money = moneyCapacity(
       state.payments.map((p) => ({ method: p.method, status: p.status, amount: num(p.amount) })),
@@ -352,9 +430,12 @@ const EcommerceRefundService = ({ strapi }: { strapi: Core.Strapi }) => {
         stripeRefundable: hasStripe ? Math.min(moneyRefundable, capacity) : 0,
       };
     };
+    // Elements not invoiced count too, never above the money the order holds.
+    const held = Math.max(0, state.summary.net - state.inFlightRefunds);
+    const elements = Math.min(held, (state.invoicedRefundable ?? 0) + uninvoicedValue(state, await billingProvider()));
     const limits: Record<RefundScope, RefundLimits> = {
       EXCESS: limitsOf(refundableAmount(state.summary, state.inFlightRefunds)),
-      INVOICED: limitsOf(state.invoicedRefundable ?? 0),
+      INVOICED: limitsOf(Math.max(state.invoicedRefundable ?? 0, elements)),
     };
     return { ...limits.EXCESS, hasStripe, limits };
   };
@@ -363,22 +444,73 @@ const EcommerceRefundService = ({ strapi }: { strapi: Core.Strapi }) => {
     const orderId = Number(rawOrderId);
     const state = await orders().computeOrderState(orderId);
     const ctx = await refundContext(state);
-    const elements =
-      state.order.orderStatus === 'OPEN' ? (await invoices().refundElements(orderId, state)).invoices : [];
+    const open = state.order.orderStatus === 'OPEN';
+    const elements = open ? (await invoices().refundElements(orderId, state)).invoices : [];
+    const billingProviderId = await billingProvider();
+    const shippingNames = new Map<number, string>(
+      (state.shippingLines ?? []).map((l: any) => [Number(l.id), String(l.name ?? '')])
+    );
+    const shipping = open
+      ? shippingOffers(state, billingProviderId).map((x) => ({ ...x, name: shippingNames.get(x.shippingLineId) ?? '' }))
+      : [];
+    const shippingNeedsInvoice =
+      open && !!billingProviderId && state.invoicing.items.shipping.some((x) => !x.invoiced && x.value > 0);
+    const returnedToRefund = open
+      ? [...returnedToRefundOf(state.invoicing.returnRows, state.lines)].map(([orderLineId, quantity]) => ({
+          orderLineId,
+          quantity,
+        }))
+      : [];
     return {
       orderTotal: state.summary.orderTotal,
       received: state.summary.paid,
       refunded: state.summary.refunded,
       inFlight: state.inFlightRefunds,
       excess: ctx.limits.EXCESS.refundable,
-      invoicedRefundable: ctx.limits.INVOICED.refundable,
+      invoicedRefundable: Math.min(state.invoicedRefundable ?? 0, ctx.limits.INVOICED.refundable),
       refundable: ctx.refundable,
       moneyRefundable: ctx.moneyRefundable,
       stripeRefundable: ctx.stripeRefundable,
       hasStripe: ctx.hasStripe,
       limits: ctx.limits,
       invoicedElements: { invoices: elements },
+      uninvoicedElements: {
+        lines: open ? returns().removableLines(state) : [],
+        shipping,
+        shippingNeedsInvoice,
+      },
+      returnedToRefund,
     };
+  };
+
+  /**
+   * The value of units not invoiced a refund would give back (design 2026-12-17), as `create`
+   * stores it: the modal shows it before the refund is made.
+   */
+  const quote = async (
+    rawOrderId: number | string,
+    input: { lines?: unknown }
+  ): Promise<RemovalQuote> => {
+    const state = await orders().computeOrderState(Number(rawOrderId));
+    return returns().quoteRemoval(state, input?.lines ?? []);
+  };
+
+  /** Shipping lines not invoiced the refund gives back, valued whole (`shipping.N` when unknown). */
+  const uninvoicedShipping = (
+    state: OrderState,
+    billingProviderId: string | null,
+    raw: unknown
+  ): RefundShipping[] => {
+    if (raw == null) return [];
+    if (!Array.isArray(raw)) throw itemsInvalid('shipping');
+    const offers = new Map(shippingOffers(state, billingProviderId).map((x) => [x.shippingLineId, x.value]));
+    const seen = new Set<number>();
+    return raw.map((entry, i) => {
+      const id = Number((entry as any)?.shippingLineId);
+      if (!offers.has(id) || seen.has(id)) throw itemsInvalid(`shipping.${i}`);
+      seen.add(id);
+      return { shippingLineId: id, value: offers.get(id)! };
+    });
   };
 
   const itemsInvalid = (path: string) =>
@@ -527,8 +659,11 @@ const EcommerceRefundService = ({ strapi }: { strapi: Core.Strapi }) => {
           actor,
           operationId,
         });
-        // An INVOICED refund that failed gives its credit adjustment back.
-        if (row.scope === 'INVOICED') await orders().recalculate(orderId, { actor, operationId });
+        // An INVOICED refund that failed gives its credit adjustment and its units back.
+        if (row.scope === 'INVOICED') {
+          await returns().syncRemoval(orderId, updated, actor);
+          await orders().recalculate(orderId, { actor, operationId });
+        }
         collector.emit({ type: 'REFUND_FAILED', orderId, payload: eventPayload(updated) });
       } else if (externalId && !row.externalId) {
         // Only when Stripe first gives the refund its id: a refresh or resume of a refund that
@@ -679,7 +814,10 @@ const EcommerceRefundService = ({ strapi }: { strapi: Core.Strapi }) => {
         actor,
         operationId,
       });
-      if (row.scope === 'INVOICED') await orders().recalculate(orderId, { actor, operationId });
+      if (row.scope === 'INVOICED') {
+        await returns().syncRemoval(orderId, { ...row, status: 'FAILED' }, actor);
+        await orders().recalculate(orderId, { actor, operationId });
+      }
     });
     const collector = events().collector();
     collector.emit({
@@ -885,11 +1023,26 @@ const EcommerceRefundService = ({ strapi }: { strapi: Core.Strapi }) => {
         await orders().lockOrder(orderId);
         const state = await orders().computeOrderState(orderId);
         orders().assertAction(state, 'REFUND');
-        // INVOICED (plan 15): the amount is the sum of the chosen elements.
+        // INVOICED (plan 15, design 2026-12-17): the amount is the sum of the chosen elements:
+        // invoiced ones (`items`), units no invoice holds (`lines`) and shipping not invoiced.
         let items: RefundItem[] | null = null;
+        let removal: RemovalQuote | null = null;
+        let shipping: RefundShipping[] = [];
         if (scope === 'INVOICED') {
-          items = await invoicedItems(orderId, state, input?.items);
-          const sum = items.reduce((s, i) => s + i.value, 0);
+          const hasItems = Array.isArray(input?.items) && input.items.length > 0;
+          removal = returns().quoteRemoval(state, input?.lines ?? []);
+          shipping = uninvoicedShipping(state, await billingProvider(), input?.shipping);
+          if (!hasItems && !removal.lines.length && !shipping.length) throw itemsInvalid('items');
+          items = hasItems ? await invoicedItems(orderId, state, input?.items) : [];
+          const invoicedSum = items.reduce((s, i) => s + i.value, 0);
+          // Valid invoiced elements whose sum is above what may still be refunded of them (value
+          // invoiced above what the order charges, a legacy refund's amount): refused.
+          if (invoicedSum > (state.invoicedRefundable ?? 0) && !(invoicedSum === 0 && hasItems)) {
+            throw new EcommerceValidationError('Invalid refund', [
+              { path: 'items', code: 'REFUND_ITEMS_INVALID', detail: String(state.invoicedRefundable ?? 0) },
+            ]);
+          }
+          const sum = invoicedSum + removal.value + shipping.reduce((s, x) => s + x.value, 0);
           if (amount !== undefined && amount !== null && amount !== sum) {
             throw new EcommerceValidationError('Invalid refund', [
               { path: 'amount', code: 'REFUND_AMOUNT_DIFFERS', detail: String(sum) },
@@ -897,17 +1050,26 @@ const EcommerceRefundService = ({ strapi }: { strapi: Core.Strapi }) => {
           }
           amount = sum;
         }
-        const own = items ? { items } : null;
+        const own =
+          scope === 'INVOICED'
+            ? {
+                ...(items && items.length ? { items } : {}),
+                ...(removal && removal.lines.length ? { lines: removal.lines } : {}),
+                ...(shipping.length ? { shipping } : {}),
+              }
+            : null;
+        /** Takes the refund's units not invoiced out of the order (design 2026-12-17). */
+        const removeUnits = async (row: any) => {
+          if (removal?.lines.length) await returns().applyRemoval(orderId, row.id, removal.lines, actor);
+        };
         const limits = (await refundContext(state)).limits[scope];
-        // Valid elements whose sum is above what may still be refunded (value invoiced above what
-        // the order charges, a legacy refund's amount): the selection is refused, not an amount.
-        if (items && amount > limits.refundable) {
+        if (own && amount > limits.refundable) {
           throw new EcommerceValidationError('Invalid refund', [
             { path: 'items', code: 'REFUND_ITEMS_INVALID', detail: String(limits.refundable) },
           ]);
         }
         // Gift units only (all chosen elements valued 0): no money moves (units-only refund).
-        if (items && amount === 0) {
+        if (items && items.length && amount === 0) {
           if (!reason) throw invalid('reason', 'required');
           return [await createUnitsOnly({ orderId, currency: orderCurrency(state.order), items, reason, description, key, actor, operationId })];
         }
@@ -960,6 +1122,7 @@ const EcommerceRefundService = ({ strapi }: { strapi: Core.Strapi }) => {
                 metadata: { paymentIntentId: a.paymentIntentId, ...(own ?? {}) },
               },
             });
+            await removeUnits(row);
             await history().record({
               orderId,
               type: 'REFUND_CREATED',
@@ -998,6 +1161,7 @@ const EcommerceRefundService = ({ strapi }: { strapi: Core.Strapi }) => {
               metadata: own,
             },
           });
+          await removeUnits(row);
           await history().record({
             orderId,
             type: 'REFUND_COMPLETED',
@@ -1034,6 +1198,7 @@ const EcommerceRefundService = ({ strapi }: { strapi: Core.Strapi }) => {
             operationId,
             collector,
           });
+          await removeUnits(row);
           await orders().recalculate(orderId, { actor, operationId });
           return [row];
         }
@@ -1055,6 +1220,7 @@ const EcommerceRefundService = ({ strapi }: { strapi: Core.Strapi }) => {
             metadata: own,
           },
         });
+        await removeUnits(row);
         const credit = await storeCredits().issue(
           {
             customerId,
@@ -1277,12 +1443,14 @@ const EcommerceRefundService = ({ strapi }: { strapi: Core.Strapi }) => {
         actor,
         operationId,
       });
+      // Its units not invoiced come back into the order.
+      await returns().syncRemoval(orderId, { ...row, status: 'CANCELLED' }, actor);
       await orders().recalculate(orderId, { actor, operationId });
     });
     return toRefundView(await rowById(id));
   };
 
-  return { preview, list, create, resume, refresh, markFailed, remove, releaseStoreCreditOnCancel };
+  return { preview, quote, list, create, resume, refresh, markFailed, remove, releaseStoreCreditOnCancel };
 };
 
 export default EcommerceRefundService;

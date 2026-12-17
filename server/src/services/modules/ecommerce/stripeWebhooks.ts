@@ -279,6 +279,17 @@ const EcommerceStripeWebhookService = ({ strapi }: { strapi: Core.Strapi }) => {
     });
     // A completion or a reversal changes the refunded amount; any change of an INVOICED refund
     // changes the order total (its credit adjustment counts only while it holds).
+    // Its units not invoiced follow its status (design 2026-12-17): out while it holds, back when
+    // it failed; a late completion whose units were used meanwhile is a conflict.
+    let unitsConflict = false;
+    if (current.scope === 'INVOICED') {
+      const synced = await service('EcommerceReturnService').syncRemoval(
+        orderId,
+        { ...current, status: target },
+        ACTOR
+      );
+      unitsConflict = synced === 'conflict';
+    }
     if (target === 'COMPLETED' || reversed || current.scope === 'INVOICED') {
       await orders().recalculate(orderId, { actor: ACTOR, operationId });
     }
@@ -286,7 +297,7 @@ const EcommerceStripeWebhookService = ({ strapi }: { strapi: Core.Strapi }) => {
       await flagReversedCreditNote(orderId, row.id, existingMeta, operationId);
     }
     if (promoted && current.scope === 'INVOICED') {
-      await flagElementsConflict(orderId, row.id, operationId);
+      await flagElementsConflict(orderId, row.id, operationId, unitsConflict);
     }
     if (promoted) {
       // Its amount may have been refunded again meanwhile: the customer got it twice.
@@ -328,11 +339,17 @@ const EcommerceStripeWebhookService = ({ strapi }: { strapi: Core.Strapi }) => {
    * have taken them (`refundElementsConflict`, itself left out). Nothing is undone (the money left);
    * recorded and flagged for the admin.
    */
-  const flagElementsConflict = async (orderId: number, refundId: number, operationId: string) => {
+  const flagElementsConflict = async (
+    orderId: number,
+    refundId: number,
+    operationId: string,
+    /** Its units not invoiced could not be taken out again (design 2026-12-17). */
+    unitsConflict = false
+  ) => {
     const state = await orders().computeOrderState(orderId);
     const refund = state.refunds.find((r: any) => r.id === refundId);
     if (!refund) return;
-    const conflict = refundElementsConflict({
+    const conflict = unitsConflict || refundElementsConflict({
       refund,
       refunds: state.refunds,
       docs: state.invoicing.docs,

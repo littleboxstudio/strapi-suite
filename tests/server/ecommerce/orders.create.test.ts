@@ -895,7 +895,8 @@ describe('EcommerceOrderService.list / get', () => {
       actor: 'user:2',
     });
     // The settled payment is not invoiced yet.
-    expect(view.availableActions).toEqual(['SHIP', 'CANCEL', 'ISSUE_INVOICE']);
+    // Paid in full, nothing invoiced: its units and shipping may be refunded (2026-12-17).
+    expect(view.availableActions).toEqual(['SHIP', 'CANCEL', 'REFUND', 'ISSUE_INVOICE']);
     // No change → no new entry.
     await service.recalculate(id);
     expect(tables[UIDS.orderHistory]).toHaveLength(2);

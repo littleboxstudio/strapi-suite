@@ -20,6 +20,7 @@ import { getTranslation } from '../../../core/utils/getTranslation';
 import { DateInput } from '../DateInput';
 import FetchRefundPreview from '../../usecases/orders/fetchRefundPreview';
 import CreateRefund from '../../usecases/orders/createRefund';
+import QuoteRefundLines from '../../usecases/orders/quoteRefundLines';
 import { currencySymbol } from '../../utils/money';
 import { useCurrency, useFormatCents } from '../../hooks/useCurrency';
 import { apiErrorMessageId } from '../../utils/orderDetail';
@@ -28,7 +29,10 @@ import { mintUuid } from '../../utils/variantDraft';
 import {
   REFUND_METHODS,
   REFUND_REASONS,
+  chosenLines,
+  chosenShipping,
   emptyRefundForm,
+  hasUninvoicedElements,
   isUnitsOnlyRefund,
   previewForScope,
   refundScopes,
@@ -46,10 +50,18 @@ import {
   refundOptionValue,
   selectionKey,
 } from '../../utils/refundCreditNote';
-import type { FieldError, InvoiceView, RefundMethod, RefundPreview, RefundScope } from '../../orderTypes';
+import type {
+  FieldError,
+  InvoiceView,
+  RefundLinesQuote,
+  RefundMethod,
+  RefundPreview,
+  RefundScope,
+} from '../../orderTypes';
 import { Tile, Tiles } from './SummaryTiles';
 import NoticeBar from './NoticeBar';
 import RefundElementsTable from './RefundElementsTable';
+import RefundUninvoicedTable from './RefundUninvoicedTable';
 
 type Props = {
   orderId: number;
@@ -67,7 +79,7 @@ type Props = {
   onRefunded: () => void;
 };
 
-type FormField = Exclude<keyof RefundForm, 'selection'> | 'items';
+type FormField = Exclude<keyof RefundForm, 'selection' | 'lines' | 'shipping'> | 'items';
 type ErrorMap = Partial<Record<FormField | 'form', string>>;
 
 const FORM_FIELDS: FormField[] = [
@@ -115,6 +127,35 @@ const RefundModal = ({
   const [rowErrors, setRowErrors] = useState<Record<string, string>>({});
   const [draft, setDraft] = useState<RefundDraft | null>(null);
   const [saving, setSaving] = useState(false);
+  /** The server's value of the chosen units not invoiced (2026-12-17); null while computing. */
+  const [quote, setQuote] = useState<RefundLinesQuote | null>({ value: 0, lines: [] });
+  const linesKey = JSON.stringify(form ? chosenLines(form) : []);
+
+  // The units not invoiced are valued by the server (their order discount share off), as stored.
+  useEffect(() => {
+    const lines = JSON.parse(linesKey) as { orderLineId: number; quantity: number }[];
+    if (!lines.length) {
+      setQuote({ value: 0, lines: [] });
+      return undefined;
+    }
+    let cancelled = false;
+    setQuote(null);
+    const timer = setTimeout(() => {
+      new QuoteRefundLines()
+        .execute(orderId, lines)
+        .then((q) => {
+          if (!cancelled) setQuote(q);
+        })
+        .catch(() => {
+          // Too many units, or the order changed: the selection is refused on review.
+          if (!cancelled) setQuote(null);
+        });
+    }, 250);
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
+  }, [orderId, linesKey]);
 
   useEffect(() => {
     let cancelled = false;
@@ -171,6 +212,31 @@ const RefundModal = ({
     });
   };
 
+  /** INVOICED: units of a line not invoiced, or a shipping line not invoiced, chosen. */
+  const clearElementErrors = () =>
+    setErrors((map) => {
+      const next = { ...map };
+      (['items', 'amount', 'form'] as const).forEach((k) => delete next[k]);
+      return next;
+    });
+  const chooseLine = (orderLineId: number, quantity: number) => {
+    setForm((f) => (f ? { ...f, lines: { ...f.lines, [orderLineId]: quantity } } : f));
+    clearElementErrors();
+  };
+  const chooseShipping = (shippingLineId: number, chosen: boolean) => {
+    setForm((f) =>
+      f
+        ? {
+            ...f,
+            shipping: chosen
+              ? [...f.shipping.filter((id) => id !== shippingLineId), shippingLineId]
+              : f.shipping.filter((id) => id !== shippingLineId),
+          }
+        : f
+    );
+    clearElementErrors();
+  };
+
   const update = <K extends Exclude<FormField, 'items'>>(field: K, value: RefundForm[K]) => {
     setForm((f) => (f ? { ...f, [field]: value } : f));
     // A new method changes which amount is allowed: its amount error goes too.
@@ -196,7 +262,7 @@ const RefundModal = ({
 
   const review = () => {
     if (!form || !preview) return;
-    const result = validateRefundForm(form, preview, new Date(), lineOf);
+    const result = validateRefundForm(form, preview, new Date(), lineOf, quote?.value ?? null);
     if (!result.input) {
       setErrors(toErrorMap(result.errors));
       return;
@@ -271,7 +337,12 @@ const RefundModal = ({
     const scopes = refundScopes(preview);
     const invoiced = form.scope === 'INVOICED';
     const elements = preview.invoicedElements?.invoices ?? [];
-    const selected = refundElementsTotal(elements, form.selection, lineOf);
+    const uninvoiced = preview.uninvoicedElements;
+    // Invoiced elements, plus the units (server value) and shipping not invoiced (2026-12-17).
+    const selected =
+      refundElementsTotal(elements, form.selection, lineOf) +
+      (quote?.value ?? 0) +
+      chosenShipping(form, preview).reduce((sum, x) => sum + x.value, 0);
     // Gift units only (total 0): no money moves, so no method or money fields.
     const unitsOnly = isUnitsOnlyRefund(form, preview, lineOf);
     // The figures as tiles on one row, like the payments overview; the refundable one is highlighted
@@ -355,6 +426,22 @@ const RefundModal = ({
         {invoiced ? (
           // The invoiced elements, one table per invoice; the amount is their sum (in the tiles).
           <Flex direction="column" alignItems="stretch" gap={4}>
+            {uninvoiced && hasUninvoicedElements(preview) && (
+              <RefundUninvoicedTable
+                elements={uninvoiced}
+                lines={form.lines}
+                shipping={form.shipping}
+                quote={quote}
+                quantityLabel={t('ecommerce.orders.refund.elements.quantity')}
+                disabled={saving}
+                giftLineIds={giftLineIds}
+                onChooseLine={chooseLine}
+                onChooseShipping={chooseShipping}
+              />
+            )}
+            {uninvoiced?.shippingNeedsInvoice && (
+              <NoticeBar wrap text={t('ecommerce.orders.refund.uninvoiced.shippingNeedsInvoice')} />
+            )}
             {elements.length ? (
               <>
                 <Typography variant="omega" textColor="neutral700">
@@ -377,7 +464,7 @@ const RefundModal = ({
                 ))}
               </>
             ) : (
-              <NoticeBar wrap text={t('ecommerce.orders.refund.elements.none')} />
+              !hasUninvoicedElements(preview) && <NoticeBar wrap text={t('ecommerce.orders.refund.elements.none')} />
             )}
             {unitsOnly && <NoticeBar wrap text={t('ecommerce.orders.refund.unitsOnly.notice', { zero: formatCents(0, uiLocale) })} />}
             {(errors.items || errors.amount) && (
@@ -501,7 +588,11 @@ const RefundModal = ({
     !!preview &&
     !!form &&
     refundScopes(preview).length > 0 &&
-    (form.scope !== 'INVOICED' || (preview.invoicedElements?.invoices ?? []).length > 0);
+    (form.scope !== 'INVOICED' ||
+      (preview.invoicedElements?.invoices ?? []).length > 0 ||
+      hasUninvoicedElements(preview)) &&
+    // The units not invoiced are being valued: wait for the server's value.
+    (form.scope !== 'INVOICED' || !chosenLines(form).length || quote !== null);
   const wide = form?.scope === 'INVOICED';
 
   return (

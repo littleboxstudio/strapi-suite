@@ -42,6 +42,7 @@ import {
   invoicedRefundableAmount,
   invoicedUnitsOnlyAvailable,
   invoicedRefundAdjustment,
+  refundedShippingLineIds,
   offersRefundElements,
   refundableAmount,
   refundReservationDocs,
@@ -62,8 +63,11 @@ import {
 import { discountBase, invoiceItems, type InvoiceItems } from './domain/invoiceItems';
 import { readReturnShares, type ReturnShareRecord } from './domain/returnShares';
 import {
+  isFinancialReturn,
   orderDeliveryStatus,
+  physicallyReturnedUnits,
   reservedQuantities,
+  returnedToRefund,
   type DeliveryStatus,
   type OrderDeliveryStatus,
 } from './domain/fulfillment';
@@ -253,7 +257,13 @@ export type OrderLineView = {
   /** The admin's manual discount percent (spec 4.1); null = none. */
   manualDiscountPercent: number | null;
   quantity: number;
+  /**
+   * Units taken out of the order: by a refund of units not invoiced (refunds design 2026-12-17) or
+   * by a return registered before it. They count neither in the totals nor to ship.
+   */
   returnedQuantity: number;
+  /** Units physically returned (PHYSICAL and legacy returns): they cap what may still be returned. */
+  physicallyReturned: number;
   tax: number;
   isGift: boolean;
   /** Promotions that discounted this line (from `promotionRefs.refs`). */
@@ -269,10 +279,7 @@ export type OrderLineView = {
    * its payments cover (paid units not yet shipped).
    */
   shippable: number;
-  /**
-   * shipped − returnedQuantity, and at most quantity − returnedQuantity − refundCredited: units a
-   * REFUND credit note credited are never returnable (plan 15).
-   */
+  /** shipped − physicallyReturned (a refund never limits a return: design 2026-12-17). */
   returnable: number;
   /** Units held by invoices (invoiced − credited by RETURN): never removed from the order. */
   invoiced: number;
@@ -349,6 +356,11 @@ export type OrderView = {
   billing: { active: boolean; providerId: string | null };
   shipments: ShipmentView[];
   returns: ReturnView[];
+  /**
+   * Units of returns (registered from 2026-12-17) that no refund covers yet: the "return to refund"
+   * notice shows while it is above 0.
+   */
+  returnsToRefund: number;
   shipping: { deliveryStatus: OrderDeliveryStatus };
   promotions: OrderPromotionView[];
   /** Codes entered at checkout with their status (applied or not). Admin view only. */
@@ -462,6 +474,8 @@ export type OrderInvoicing = {
   invoices: any[];
   /** The discount shares the order's returns recorded (C1), oldest first. */
   returnShares: ReturnShareRecord[];
+  /** The order's `order_return` rows (any kind), sorted by id. */
+  returnRows: any[];
 };
 
 const IN_FLIGHT_REFUND = ['PENDING', 'PROCESSING'];
@@ -1468,14 +1482,15 @@ const EcommerceOrderService = ({ strapi }: { strapi: Core.Strapi }) => {
       manualDiscountPercent: storedDiscountPercent(l.manualDiscountPercent),
       quantity,
       returnedQuantity: num(l.returnedQuantity),
+      physicallyReturned: 0,
       tax: num(l.tax),
       isGift: !!l.isGift,
       promotionIds: promotionIdsOf(l.promotionRefs),
       shipped: s,
       reserved: r,
-      pending: Math.max(0, quantity - r),
-      shippable: Math.max(0, quantity - r),
-      returnable: Math.max(0, s - num(l.returnedQuantity)),
+      pending: Math.max(0, quantity - num(l.returnedQuantity) - r),
+      shippable: Math.max(0, quantity - num(l.returnedQuantity) - r),
+      returnable: s,
       invoiced: 0,
       refundCredited: 0,
     };
@@ -1519,6 +1534,22 @@ const EcommerceOrderService = ({ strapi }: { strapi: Core.Strapi }) => {
    * elements an active INVOICED refund reserved (each refund counted once). They are never returned
    * and never shipped.
    */
+  /**
+   * Shipping lines not invoiced a refund may give back whole (design 2026-12-17): only while billing
+   * is not active (`billingProviderId` null), never one an active refund holds.
+   */
+  const uninvoicedShippingOffers = (
+    invoicing: Pick<OrderInvoicing, 'items'>,
+    refunds: any[],
+    billingProviderId: string | null
+  ): { shippingLineId: number; value: number }[] => {
+    if (billingProviderId) return [];
+    const held = refundedShippingLineIds(refunds);
+    return invoicing.items.shipping
+      .filter((s) => !s.invoiced && s.value > 0 && !held.has(s.shippingLineId))
+      .map((s) => ({ shippingLineId: s.shippingLineId, value: s.value }));
+  };
+
   const refundCreditedOf = (docs: InvoiceDoc[], refunds: any[]): Map<number, number> =>
     refundCreditedUnits([...docs, ...refundReservationDocs(refunds, docs)]);
 
@@ -1541,7 +1572,8 @@ const EcommerceOrderService = ({ strapi }: { strapi: Core.Strapi }) => {
         orderBy: { id: 'asc' },
       }) as Promise<any[]>,
     ]);
-    const returnShares = (returnRows ?? []).map((r) => readReturnShares(r?.items));
+    // Only rows that took units out of the order carry discount shares (PHYSICAL rows never do).
+    const returnShares = (returnRows ?? []).filter(isFinancialReturn).map((r) => readReturnShares(r?.items));
     const time = (v: unknown) => {
       const t = v ? new Date(v as string).getTime() : NaN;
       return Number.isFinite(t) ? t : Number.MAX_SAFE_INTEGER;
@@ -1654,6 +1686,7 @@ const EcommerceOrderService = ({ strapi }: { strapi: Core.Strapi }) => {
       allocations,
       invoices,
       returnShares,
+      returnRows: returnRows ?? [],
     };
   };
 
@@ -1695,7 +1728,7 @@ const EcommerceOrderService = ({ strapi }: { strapi: Core.Strapi }) => {
         payments.filter((p) => p.status === 'COMPLETED')
       );
       for (const l of lines) {
-        // Paid units already in a shipment (returned ones were shipped, then came back).
+        // Paid units already in a shipment (units taken out of the order were paid back).
         const used = Math.max(0, l.reserved - l.returnedQuantity);
         l.shippable = Math.max(0, Math.min(l.pending, (paid.get(l.id) ?? 0) - used));
       }
@@ -1730,17 +1763,27 @@ const EcommerceOrderService = ({ strapi }: { strapi: Core.Strapi }) => {
     // Units of REFUND credit notes and of the elements active INVOICED refunds without one hold
     // (each refund counted once).
     const refundCredited = refundCreditedOf(invoicing.docs, refunds);
+    const physical = physicallyReturnedUnits(invoicing.returnRows);
     for (const l of lines) {
       l.invoiced = invoicedUnits.get(l.id) ?? 0;
       l.refundCredited = refundCredited.get(l.id) ?? 0;
-      l.returnable = Math.max(
-        0,
-        Math.min(l.returnable, l.quantity - l.returnedQuantity - l.refundCredited)
-      );
+      l.physicallyReturned = physical.get(l.id) ?? 0;
+      // Shipped units not back yet (design 2026-12-17: a refund never limits a return).
+      l.returnable = Math.max(0, l.shipped - l.physicallyReturned);
       // Refunded units never ship: they come off the unshipped units first.
-      l.pending = Math.max(0, l.quantity - l.reserved - l.refundCredited);
+      l.pending = Math.max(0, l.quantity - l.returnedQuantity - l.reserved - l.refundCredited);
       l.shippable = Math.min(l.shippable, l.pending);
     }
+    // Elements not invoiced a refund may give back (design 2026-12-17): units no invoice holds, and
+    // shipping lines not invoiced while billing is not active. Only on an order paid in full (the
+    // money held covers the total): a partly paid or over-refunded order gives no money back.
+    const held = Math.max(0, summary.net - inFlightRefunds);
+    const elementsRefundable =
+      order.orderStatus === 'OPEN' &&
+      held > 0 &&
+      held >= summary.total &&
+      (service('EcommerceReturnService').removableLines({ order, lines } as OrderState).length > 0 ||
+        uninvoicedShippingOffers(invoicing, refunds, billingProviderId).length > 0);
     const hasActiveShipment = shipments.some((s) => s.status === 'ACTIVE');
     const editing = orderEditing({
       orderStatus: order.orderStatus,
@@ -1762,7 +1805,7 @@ const EcommerceOrderService = ({ strapi }: { strapi: Core.Strapi }) => {
       summary,
       hasUnshippedQuantity: lines.some((l) => l.pending > 0),
       hasPaidUnshippedQuantity: lines.some((l) => l.shippable > 0),
-      hasShippedUnreturned: lines.some((l) => l.shipped > l.returnedQuantity),
+      hasShippedUnreturned: lines.some((l) => l.shipped > l.physicallyReturned),
       allShipmentsDelivered: shipments
         .filter((s) => s.status === 'ACTIVE')
         .every((s) => s.delivered),
@@ -1771,7 +1814,10 @@ const EcommerceOrderService = ({ strapi }: { strapi: Core.Strapi }) => {
       canIssueInvoice: invoicing.canIssue,
       invoicedRefundable,
       unitsOnlyRefundable,
-    }).filter((a) => a !== 'REFUND' || blockingExcess > 0 || invoicedRefundable > 0 || unitsOnlyRefundable);
+      elementsRefundable,
+    }).filter(
+      (a) => a !== 'REFUND' || blockingExcess > 0 || invoicedRefundable > 0 || unitsOnlyRefundable || elementsRefundable
+    );
     return {
       order,
       lines,
@@ -1811,6 +1857,10 @@ const EcommerceOrderService = ({ strapi }: { strapi: Core.Strapi }) => {
       shipmentRows
     );
     const returns: ReturnView[] = await service('EcommerceReturnService').listForOrder(id);
+    const returnsToRefund = [...returnedToRefund(invoicing.returnRows, lines).values()].reduce(
+      (sum, units) => sum + units,
+      0
+    );
     const invoiceService = service('EcommerceInvoiceService');
     const [invoices, billing]: [InvoiceView[], OrderView['billing']] = await Promise.all([
       invoiceService.listForOrder(id),
@@ -1932,6 +1982,7 @@ const EcommerceOrderService = ({ strapi }: { strapi: Core.Strapi }) => {
       billing,
       shipments: shipmentViews,
       returns,
+      returnsToRefund,
       shipping: {
         deliveryStatus: orderDeliveryStatus(order.fulfillmentStatus, shipments),
       },
@@ -2033,6 +2084,7 @@ const EcommerceOrderService = ({ strapi }: { strapi: Core.Strapi }) => {
         (order.lines ?? []).map((l: any) => ({
           id: l.id,
           quantity: num(l.quantity),
+          returnedQuantity: num(l.returnedQuantity),
           refundCredited: refundCredited.get(l.id) ?? 0,
         })),
         shipped
@@ -2423,6 +2475,7 @@ const EcommerceOrderService = ({ strapi }: { strapi: Core.Strapi }) => {
     archive,
     lockOrder,
     loadCatalog,
+    uninvoicedShippingOffers,
   };
 };
 

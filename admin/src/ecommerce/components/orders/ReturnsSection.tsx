@@ -76,8 +76,9 @@ const ReturnsSection = ({
                   </Flex>
                 </Td>
                 <Td>
+                  {/* The units' value; a return registered before 2026-12-17 shows what it approved. */}
                   <Typography textColor="neutral800" fontWeight="semiBold">
-                    {money(r.refundableValue)}
+                    {money(r.kind === 'PHYSICAL' ? r.grossValue : r.refundableValue)}
                   </Typography>
                 </Td>
               </Tr>

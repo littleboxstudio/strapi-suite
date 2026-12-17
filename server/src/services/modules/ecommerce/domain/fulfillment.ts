@@ -119,13 +119,73 @@ export const normalizeDeliveryDate = (deliveredAt: string | Date, shippedAt: str
 // Returns
 // ---------------------------------------------------------------------------
 
-/** Returnable per line = shipped (ACTIVE) minus already returned, floored at 0. */
+/**
+ * Returnable per line = shipped (ACTIVE) minus the units already physically returned, floored at 0
+ * (refunds design 2026-12-17: a refund never limits a return).
+ */
 export const returnableQuantities = (
-  lines: { id: number; returnedQuantity: number }[],
+  lines: { id: number; physicallyReturned: number }[],
   shipped: Map<number, number>,
 ): Map<number, number> => {
   const out = new Map<number, number>();
-  for (const l of lines) out.set(l.id, Math.max(0, (shipped.get(l.id) ?? 0) - l.returnedQuantity));
+  for (const l of lines) out.set(l.id, Math.max(0, (shipped.get(l.id) ?? 0) - l.physicallyReturned));
+  return out;
+};
+
+/**
+ * The kinds of `order_return` rows (refunds design 2026-12-17):
+ * - `PHYSICAL`: goods that came back; no effect on money or totals.
+ * - `REMOVAL`: units not invoiced that a refund took out of the order (`returnedQuantity` and the
+ *   discount share, as returns did before); `refundId` names the refund, `cancelledAt` is set when
+ *   that refund failed or was removed and the units came back.
+ * - none (legacy, before 2026-12-17): both at once.
+ */
+export type ReturnRowLike = { kind?: string | null; cancelledAt?: unknown; items?: unknown };
+
+const rowLines = (row: ReturnRowLike): { orderLineId: number; quantity: number }[] => {
+  const lines = (row?.items as any)?.lines;
+  if (!Array.isArray(lines)) return [];
+  return lines
+    .filter((i: any) => i && Number.isInteger(Number(i.orderLineId)) && Number(i.quantity) > 0)
+    .map((i: any) => ({ orderLineId: Number(i.orderLineId), quantity: Number(i.quantity) }));
+};
+
+/** Rows whose units came back physically: PHYSICAL and legacy ones. */
+export const isPhysicalReturn = (row: ReturnRowLike): boolean => row?.kind !== 'REMOVAL';
+
+/** Rows that carry a financial effect (discount shares, units out of the order): live REMOVAL and legacy. */
+export const isFinancialReturn = (row: ReturnRowLike): boolean =>
+  row?.kind !== 'PHYSICAL' && !(row?.kind === 'REMOVAL' && row?.cancelledAt);
+
+/** Units of each order line physically returned. */
+export const physicallyReturnedUnits = (rows: ReturnRowLike[]): Map<number, number> => {
+  const out = new Map<number, number>();
+  for (const row of rows) {
+    if (!isPhysicalReturn(row)) continue;
+    for (const l of rowLines(row)) out.set(l.orderLineId, (out.get(l.orderLineId) ?? 0) + l.quantity);
+  }
+  return out;
+};
+
+/**
+ * Units of each order line returned by PHYSICAL returns (legacy ones were already taken out of the
+ * order) that no refund covers yet: what the "return to refund" notice counts. `refunded` are the
+ * units refunds hold per line (invoiced elements and REMOVAL units).
+ */
+export const unrefundedReturnedUnits = (
+  rows: ReturnRowLike[],
+  refunded: Map<number, number>,
+): Map<number, number> => {
+  const physical = new Map<number, number>();
+  for (const row of rows) {
+    if (row?.kind !== 'PHYSICAL') continue;
+    for (const l of rowLines(row)) physical.set(l.orderLineId, (physical.get(l.orderLineId) ?? 0) + l.quantity);
+  }
+  const out = new Map<number, number>();
+  for (const [lineId, units] of physical) {
+    const left = units - (refunded.get(lineId) ?? 0);
+    if (left > 0) out.set(lineId, left);
+  }
   return out;
 };
 
@@ -159,4 +219,20 @@ export const validateRefundCreditedReturn = (
     if (r.quantity > left) issues.push({ path: `lines.${i}.quantity`, code: 'UNITS_REFUND_CREDITED' });
   });
   return issues;
+};
+
+/**
+ * Units of returns no refund covers yet, per order line (`unrefundedReturnedUnits`): refunds hold
+ * a line's invoiced elements (`refundCredited`) and the units live REMOVAL rows took out.
+ */
+export const returnedToRefund = (
+  rows: (ReturnRowLike & { kind?: string | null })[],
+  lines: { id: number; refundCredited: number }[],
+): Map<number, number> => {
+  const refunded = new Map<number, number>(lines.map((l) => [l.id, l.refundCredited]));
+  for (const row of rows) {
+    if (row?.kind !== 'REMOVAL' || row?.cancelledAt) continue;
+    for (const l of rowLines(row)) refunded.set(l.orderLineId, (refunded.get(l.orderLineId) ?? 0) + l.quantity);
+  }
+  return unrefundedReturnedUnits(rows, refunded);
 };

@@ -25,6 +25,7 @@ const N = 'EcommerceNotificationController';
 export default [
   route('GET', '/orders/:id/refunds/preview', `${R}.preview`, oRead),
   route('GET', '/orders/:id/refunds', `${R}.list`, oRead),
+  route('POST', '/orders/:id/refunds/quote', `${R}.quote`, oRead),
   route('POST', '/orders/:id/refunds', `${R}.create`, ref),
   route('POST', '/refunds/:id/resume', `${R}.resume`, ref),
   route('POST', '/refunds/:id/mark-failed', `${R}.markFailed`, ref),

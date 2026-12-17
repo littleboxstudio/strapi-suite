@@ -2,6 +2,7 @@ import { describe, it, expect, beforeEach } from 'vitest';
 import { __resetEventHandlersForTests } from '../../../server/src/services/modules/ecommerce/events';
 import { createEditRunner } from '../../../server/src/services/modules/ecommerce/orderEditRunner';
 import { setupCommerce, createOrder, UIDS, type Commerce } from './helpers/commerceSetup';
+import { registerLegacyReturn } from './helpers/legacyReturn';
 
 beforeEach(() => __resetEventHandlersForTests());
 
@@ -71,7 +72,25 @@ describe('creditAdjustment (INVOICED refunds lower the order total)', () => {
     expect(orderRow(c, id).total).toBe(4000);
   });
 
-  it('a return keeps the adjustment: 4500 − 2000 returned − 500 adjustment = 2000', async () => {
+  it('a legacy return keeps the adjustment: 4500 − 2000 returned − 500 adjustment = 2000', async () => {
+    const { c, id } = await adjustedOrder();
+    const lineId = c.tables[UIDS.orderLine].find((l) => l.order === id).id as number;
+    await c.services.EcommerceShipmentService.create(
+      id,
+      {
+        lines: [{ orderLineId: lineId, quantity: 2 }],
+        method: { mode: 'MANUAL', carrierName: 'CTT' },
+        notifyCustomer: false,
+        idempotencyKey: 's1',
+      },
+      actor
+    );
+    // A return registered before 2026-12-17 took the unit out of the order.
+    await registerLegacyReturn(c, id, [{ orderLineId: lineId, quantity: 1 }], 'r1');
+    expect(orderRow(c, id).total).toBe(2000);
+  });
+
+  it('a return (goods only, 2026-12-17) changes neither the total nor the adjustment: 4500 − 500 = 4000', async () => {
     const { c, id } = await adjustedOrder();
     const lineId = c.tables[UIDS.orderLine].find((l) => l.order === id).id as number;
     await c.services.EcommerceShipmentService.create(
@@ -89,6 +108,6 @@ describe('creditAdjustment (INVOICED refunds lower the order total)', () => {
       { lines: [{ orderLineId: lineId, quantity: 1, restock: true }], reason: 'Damaged', idempotencyKey: 'r1' },
       actor
     );
-    expect(orderRow(c, id).total).toBe(2000);
+    expect(orderRow(c, id).total).toBe(4000);
   });
 });

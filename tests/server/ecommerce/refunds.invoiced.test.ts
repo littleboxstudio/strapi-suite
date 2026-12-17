@@ -130,12 +130,22 @@ describe('INVOICED refunds: preview and the REFUND action', () => {
     });
   });
 
-  it('without an invoice there is nothing invoiced to refund (no REFUND without an excess)', async () => {
+  it('without an invoice nothing invoiced is refundable, but the elements not invoiced are (2026-12-17)', async () => {
     const c = setupCommerce();
     const id = await createOrder(c);
     await c.payments.addManualPayment(id, { amount: 4500, idempotencyKey: 'pay-1' }, actor);
+    expect((await c.orders.computeOrderState(id)).actions).toContain('REFUND');
+    const p = await c.refunds.preview(id);
+    expect(p.invoicedRefundable).toBe(0);
+    expect(p.limits.INVOICED.refundable).toBe(4500);
+  });
+
+  it('a partly paid order offers no refund of elements not invoiced', async () => {
+    const c = setupCommerce();
+    const id = await createOrder(c);
+    await c.payments.addManualPayment(id, { amount: 1000, idempotencyKey: 'pay-1' }, actor);
     expect((await c.orders.computeOrderState(id)).actions).not.toContain('REFUND');
-    expect((await c.refunds.preview(id)).invoicedRefundable).toBe(0);
+    expect((await c.refunds.preview(id)).limits.INVOICED.refundable).toBe(0);
   });
 
   it('the limit excludes the value a RETURN credit note already credited', async () => {
@@ -608,5 +618,141 @@ describe('INVOICED refunds with their REFUND credit note (plan 15, task 3)', () 
     expect(order(c, id).total).toBe(before - 500);
     expect(order(c, id).paymentStatus).toBe('PAID');
     expect((await c.orders.get(id)).totals).toMatchObject({ creditAdjustment: 500, total: before - 500 });
+  });
+});
+
+describe('refunds of elements not invoiced (design 2026-12-17)', () => {
+  /** Order 4500 (2 × 2000 + 500 shipping), paid in full, no invoice, billing not active. */
+  const paidOrder = async (c: Commerce = setupCommerce()) => {
+    const id = await createOrder(c);
+    await c.payments.addManualPayment(id, { amount: 4500, idempotencyKey: 'pay-1' }, actor);
+    return { c, id, lineId: lineIdOf(c, id), shippingLineId: order(c, id).shippingLines.lines[0].id as number };
+  };
+  const elements = (
+    lines: { orderLineId: number; quantity: number }[],
+    shipping: { shippingLineId: number }[] = [],
+    extra: Record<string, unknown> = {}
+  ) => ({
+    method: 'MANUAL_TRANSFER' as const,
+    scope: 'INVOICED' as const,
+    lines,
+    shipping,
+    reason: 'GOODWILL',
+    idempotencyKey: 'el-1',
+    ...extra,
+  });
+  const removals = (c: Commerce) => c.tables[UIDS.orderReturn].filter((r) => r.kind === 'REMOVAL');
+  const lineRow = (c: Commerce, lineId: number) => c.tables[UIDS.orderLine].find((l) => l.id === lineId);
+
+  it('preview offers the units and the shipping not invoiced; quote values the units', async () => {
+    const { c, id, lineId, shippingLineId } = await paidOrder();
+    const p = await c.refunds.preview(id);
+    expect(p.uninvoicedElements).toEqual({
+      lines: [expect.objectContaining({ orderLineId: lineId, available: 2 })],
+      shipping: [expect.objectContaining({ shippingLineId, value: 500 })],
+      shippingNeedsInvoice: false,
+    });
+    expect(p.returnedToRefund).toEqual([]);
+    expect(await c.refunds.quote(id, { lines: [{ orderLineId: lineId, quantity: 1 }] })).toEqual({
+      value: 2000,
+      lines: [{ orderLineId: lineId, quantity: 1, value: 2000 }],
+    });
+  });
+
+  it('a refund of one unit and the shipping: the unit leaves the order, the amount is their sum', async () => {
+    const { c, id, lineId, shippingLineId } = await paidOrder();
+    const [refund] = await c.refunds.create(
+      id,
+      elements([{ orderLineId: lineId, quantity: 1 }], [{ shippingLineId }]) as any,
+      actor
+    );
+    expect(refund).toMatchObject({ status: 'COMPLETED', amount: 2500, scope: 'INVOICED' });
+    expect(refundRow(c, refund.id).metadata).toMatchObject({
+      lines: [{ orderLineId: lineId, quantity: 1, value: 2000 }],
+      shipping: [{ shippingLineId, value: 500 }],
+    });
+    expect(removals(c)).toEqual([expect.objectContaining({ refundId: refund.id, kind: 'REMOVAL' })]);
+    expect(removals(c)[0].cancelledAt ?? null).toBeNull();
+    expect(lineRow(c, lineId).returnedQuantity).toBe(1);
+    // 4500 − 2000 (the unit left) − 500 (the shipping, through the adjustment) = 2000, paid.
+    expect(order(c, id)).toMatchObject({ total: 2000, paymentStatus: 'PAID' });
+    const view: any = await c.orders.get(id);
+    expect(view.lines[0]).toMatchObject({ returnedQuantity: 1, pending: 1 });
+    expect(view.returns).toEqual([]);
+    // Neither the unit nor the shipping is offered again.
+    const p = await c.refunds.preview(id);
+    expect(p.uninvoicedElements.lines).toEqual([expect.objectContaining({ orderLineId: lineId, available: 1 })]);
+    expect(p.uninvoicedElements.shipping).toEqual([]);
+  });
+
+  it('an amount that is not the sum of the elements is refused', async () => {
+    const { c, id, lineId } = await paidOrder();
+    expect(
+      await codesOf(c.refunds.create(id, elements([{ orderLineId: lineId, quantity: 1 }], [], { amount: 1999 }) as any, actor))
+    ).toEqual(['REFUND_AMOUNT_DIFFERS']);
+    expect(c.tables[UIDS.refund]).toEqual([]);
+    expect(removals(c)).toEqual([]);
+  });
+
+  it('more units than the line has left are refused', async () => {
+    const { c, id, lineId } = await paidOrder();
+    expect(await codesOf(c.refunds.create(id, elements([{ orderLineId: lineId, quantity: 3 }]) as any, actor))).toEqual([
+      'REFUND_LINES_INVALID',
+    ]);
+  });
+
+  it('removing the refund brings its unit back into the order', async () => {
+    const { c, id, lineId } = await paidOrder();
+    const [refund] = await c.refunds.create(id, elements([{ orderLineId: lineId, quantity: 1 }]) as any, actor);
+    expect(order(c, id).total).toBe(2500);
+    await c.refunds.remove(refund.id, actor);
+    expect(removals(c)[0].cancelledAt).not.toBeNull();
+    expect(lineRow(c, lineId).returnedQuantity).toBe(0);
+    expect(order(c, id).total).toBe(4500);
+  });
+
+  it('syncRemoval follows the refund status: FAILED gives the unit back, COMPLETED takes it out again', async () => {
+    const { c, id, lineId } = await paidOrder();
+    const [refund] = await c.refunds.create(id, elements([{ orderLineId: lineId, quantity: 1 }]) as any, actor);
+    const returns = c.services.EcommerceReturnService;
+    const row = refundRow(c, refund.id);
+    expect(await returns.syncRemoval(id, { ...row, status: 'FAILED' }, actor)).toBe('reverted');
+    expect(lineRow(c, lineId).returnedQuantity).toBe(0);
+    expect(await returns.syncRemoval(id, { ...row, status: 'FAILED' }, actor)).toBe('unchanged');
+    expect(await returns.syncRemoval(id, { ...row, status: 'COMPLETED' }, actor)).toBe('applied');
+    expect(lineRow(c, lineId).returnedQuantity).toBe(1);
+  });
+
+  it('with billing active the shipping not invoiced is not offered: invoice it first', async () => {
+    const { c, id, shippingLineId } = await paidOrder();
+    withBilling(c);
+    const p = await c.refunds.preview(id);
+    expect(p.uninvoicedElements.shipping).toEqual([]);
+    expect(p.uninvoicedElements.shippingNeedsInvoice).toBe(true);
+    expect(await codesOf(c.refunds.create(id, elements([], [{ shippingLineId }]) as any, actor))).toEqual([
+      'REFUND_ITEMS_INVALID',
+    ]);
+  });
+
+  it('a returned unit is to refund until a refund gives it back', async () => {
+    const { c, id, lineId } = await paidOrder();
+    await c.services.EcommerceShipmentService.create(
+      id,
+      { lines: [{ orderLineId: lineId, quantity: 2 }], method: { mode: 'MANUAL', carrierName: 'CTT' }, notifyCustomer: false, idempotencyKey: 's1' },
+      actor
+    );
+    await c.services.EcommerceReturnService.register(
+      id,
+      { lines: [{ orderLineId: lineId, quantity: 1, restock: true }], reason: 'Damaged', idempotencyKey: 'r1' },
+      actor
+    );
+    expect((await c.orders.get(id)).returnsToRefund).toBe(1);
+    expect((await c.refunds.preview(id)).returnedToRefund).toEqual([{ orderLineId: lineId, quantity: 1 }]);
+    expect(order(c, id)).toMatchObject({ total: 4500, paymentStatus: 'PAID' });
+
+    await c.refunds.create(id, elements([{ orderLineId: lineId, quantity: 1 }]) as any, actor);
+    expect((await c.orders.get(id)).returnsToRefund).toBe(0);
+    expect((await c.refunds.preview(id)).returnedToRefund).toEqual([]);
+    expect(order(c, id)).toMatchObject({ total: 2500, paymentStatus: 'PAID' });
   });
 });

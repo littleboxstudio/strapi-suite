@@ -471,7 +471,13 @@ describe('EcommerceShipmentService.cancel', () => {
     const { c, ships } = setup();
     const { id, lineId } = await paidOrder(c);
     const s = await ships.create(id, manual(lineId, 2, 'k'), 'user:1');
-    c.tables[UIDS.orderLine].find((l) => l.id === lineId).returnedQuantity = 1;
+    // One unit came back (a PHYSICAL return row): the shipment holding it cannot be cancelled.
+    c.tables[UIDS.orderReturn].push({
+      id: 900,
+      order: id,
+      kind: 'PHYSICAL',
+      items: { lines: [{ orderLineId: lineId, quantity: 1 }] },
+    });
     expect(await codesOf(ships.cancel(s.id, {}, 'user:1'))).toEqual(['SHIPMENT_HAS_RETURNS']);
     expect(shipmentRows(c)[0].status).toBe('ACTIVE');
   });
@@ -532,7 +538,13 @@ describe('EcommerceShipmentService.cancel', () => {
     const { c, ships, adapter } = setup();
     const { id, lineId } = await paidOrder(c, 2, 'acme');
     const s = await ships.create(id, carrier(lineId, 2, 'k'), 'user:1');
-    c.tables[UIDS.orderLine].find((l) => l.id === lineId).returnedQuantity = 1;
+    // One unit came back (a PHYSICAL return row): the shipment holding it cannot be cancelled.
+    c.tables[UIDS.orderReturn].push({
+      id: 900,
+      order: id,
+      kind: 'PHYSICAL',
+      items: { lines: [{ orderLineId: lineId, quantity: 1 }] },
+    });
     expect(await codesOf(ships.cancel(s.id, {}, 'user:1'))).toEqual(['SHIPMENT_HAS_RETURNS']);
     shipmentRows(c)[0].deliveryStatus = 'DELIVERED';
     expect(await codesOf(ships.cancel(s.id, {}, 'user:1'))).toEqual(['ALREADY_DELIVERED']);

@@ -68,12 +68,101 @@ describe('emptyRefundForm', () => {
       scope: 'EXCESS',
       amount: '15,00',
       selection: {},
+      lines: {},
+      shipping: [],
       reason: '',
       description: '',
       method: 'MANUAL_TRANSFER',
       reference: '',
       expiresAt: '2027-11-11',
       conditions: '',
+    });
+  });
+});
+
+describe('refunds of items not invoiced (2026-12-17)', () => {
+  /** Paid in full, nothing invoiced: line 7 (3 units left) and shipping line 1 (500). */
+  const uninvoiced = (over: Partial<RefundPreview> = {}): RefundPreview =>
+    preview({
+      refundable: 0,
+      moneyRefundable: 0,
+      stripeRefundable: 0,
+      limits: {
+        EXCESS: { refundable: 0, moneyRefundable: 0, stripeRefundable: 0 },
+        INVOICED: { refundable: 6500, moneyRefundable: 6500, stripeRefundable: 0 },
+      },
+      invoicedElements: { invoices: [] },
+      uninvoicedElements: {
+        lines: [{ orderLineId: 7, sku: 'SH-M', name: 'Shirt', option: null, available: 3 }],
+        shipping: [{ shippingLineId: 1, name: 'Standard', value: 500 }],
+        shippingNeedsInvoice: false,
+      },
+      returnedToRefund: [],
+      ...over,
+    });
+  const invoicedForm = (over: Partial<RefundForm> = {}): RefundForm => ({
+    ...emptyRefundForm(uninvoiced(), 'pt-PT', NOW),
+    reason: 'OTHER',
+    ...over,
+  });
+
+  it('defaults to the INVOICED scope with nothing chosen', () => {
+    expect(emptyRefundForm(uninvoiced(), 'pt-PT', NOW)).toMatchObject({ scope: 'INVOICED', lines: {}, shipping: [] });
+  });
+
+  it('the amount is the units’ server value plus the shipping chosen; lines and shipping are sent', () => {
+    const { errors, input } = validateRefundForm(invoicedForm({ lines: { 7: 2 }, shipping: [1] }), uninvoiced(), NOW, undefined, 4000);
+    expect(errors).toEqual([]);
+    expect(input).toEqual({
+      method: 'MANUAL_TRANSFER',
+      amount: 4500,
+      reason: 'OTHER',
+      scope: 'INVOICED',
+      lines: [{ orderLineId: 7, quantity: 2 }],
+      shipping: [{ shippingLineId: 1 }],
+    });
+  });
+
+  it('nothing chosen, more units than left, or a value not known yet are refused', () => {
+    expect(validateRefundForm(invoicedForm(), uninvoiced(), NOW).errors).toEqual([{ path: 'items', code: 'required' }]);
+    expect(validateRefundForm(invoicedForm({ lines: { 7: 4 } }), uninvoiced(), NOW, undefined, 8000).errors).toContainEqual({
+      path: 'items',
+      code: 'invalid_quantity',
+    });
+    expect(validateRefundForm(invoicedForm({ lines: { 7: 1 } }), uninvoiced(), NOW, undefined, null).errors).toContainEqual({
+      path: 'items',
+      code: 'quote_pending',
+    });
+  });
+
+  it('a refund of a return preselects its units: not invoiced first, then the invoices’ units of the line', () => {
+    const p = uninvoiced({
+      uninvoicedElements: {
+        lines: [{ orderLineId: 7, sku: 'SH-M', name: 'Shirt', option: null, available: 1 }],
+        shipping: [],
+        shippingNeedsInvoice: false,
+      },
+      invoicedElements: {
+        invoices: [
+          {
+            invoiceId: 900,
+            number: 'FR 1',
+            lines: [
+              { index: 0, kind: 'ITEM', orderLineId: 8, name: 'Hat', quantityLeft: 2, unitValue: 1000, valueLeft: 2000 },
+            ],
+          },
+        ],
+      },
+      returnedToRefund: [
+        { orderLineId: 7, quantity: 1 },
+        { orderLineId: 8, quantity: 3 },
+      ],
+    });
+    expect(emptyRefundForm(p, 'pt-PT', NOW, { reason: 'RETURN' })).toMatchObject({
+      scope: 'INVOICED',
+      reason: 'RETURN',
+      lines: { 7: 1 },
+      selection: { '900:0': 2 },
     });
   });
 });

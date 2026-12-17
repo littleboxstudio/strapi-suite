@@ -77,6 +77,10 @@ export type RefundForm = {
   amount: string;
   /** INVOICED: the units chosen per invoiced element (`selectionKey`); the amount is their value. */
   selection: RefundCreditSelection;
+  /** INVOICED (2026-12-17): units chosen per order line no invoice holds (valued by the quote). */
+  lines: Record<number, number>;
+  /** INVOICED (2026-12-17): the shipping lines not invoiced chosen (whole). */
+  shipping: number[];
   reason: RefundReason | '';
   description: string;
   method: RefundMethod;
@@ -90,8 +94,62 @@ export type RefundForm = {
 
 export type RefundDraft = Omit<CreateRefundInput, 'idempotencyKey'>;
 
-/** Prefill of a refund opened from another action (e.g. "Refund now" after a return). */
+/**
+ * Prefill of a refund opened from another action. Reason RETURN ("Refund now" after a return, the
+ * "return to refund" notice): the returned units no refund gives back yet are preselected.
+ */
 export type RefundInitial = { reason: RefundReason; amount?: number };
+
+/** The chosen units not invoiced, in line order (quantity > 0 only). */
+export function chosenLines(form: Pick<RefundForm, 'lines'>): { orderLineId: number; quantity: number }[] {
+  return Object.entries(form.lines ?? {})
+    .map(([id, quantity]) => ({ orderLineId: Number(id), quantity: Number(quantity) }))
+    .filter((l) => l.quantity > 0);
+}
+
+/** The chosen shipping lines not invoiced, valued whole as the preview offers them. */
+export function chosenShipping(form: Pick<RefundForm, 'shipping'>, preview: RefundPreview) {
+  const offered = preview.uninvoicedElements?.shipping ?? [];
+  return offered.filter((s) => (form.shipping ?? []).includes(s.shippingLineId));
+}
+
+/** Something not invoiced may be refunded (2026-12-17): units of lines no invoice holds or shipping. */
+export function hasUninvoicedElements(preview: RefundPreview): boolean {
+  const u = preview.uninvoicedElements;
+  return !!u && (u.lines.length > 0 || u.shipping.length > 0);
+}
+
+/**
+ * The returned units no refund gives back yet, chosen: units of lines no invoice holds first, then
+ * units of the invoices' elements of that line (in their order), each within what is left.
+ */
+export function returnedSelection(preview: RefundPreview): Pick<RefundForm, 'selection' | 'lines'> {
+  const selection: RefundCreditSelection = {};
+  const lines: Record<number, number> = {};
+  const removable = new Map((preview.uninvoicedElements?.lines ?? []).map((l) => [l.orderLineId, l.available]));
+  const invoices = preview.invoicedElements?.invoices ?? [];
+  for (const r of preview.returnedToRefund ?? []) {
+    let left = r.quantity;
+    const available = removable.get(r.orderLineId) ?? 0;
+    if (available > 0) {
+      const take = Math.min(left, available);
+      lines[r.orderLineId] = (lines[r.orderLineId] ?? 0) + take;
+      left -= take;
+    }
+    for (const invoice of invoices) {
+      for (const option of invoice.lines) {
+        if (left <= 0) break;
+        if (option.kind !== 'ITEM' || option.orderLineId !== r.orderLineId) continue;
+        const key = selectionKey(invoice.invoiceId, option.index);
+        const take = Math.min(left, option.quantityLeft - (selection[key] ?? 0));
+        if (take <= 0) continue;
+        selection[key] = (selection[key] ?? 0) + take;
+        left -= take;
+      }
+    }
+  }
+  return { selection, lines };
+}
 
 export const REFUND_SCOPES: RefundScope[] = ['EXCESS', 'INVOICED'];
 
@@ -133,6 +191,7 @@ export function refundScopes(preview: RefundPreview): RefundScope[] {
  */
 export function isUnitsOnlyRefund(form: RefundForm, preview: RefundPreview, lineOf?: InvoiceLineLookup): boolean {
   if (form.scope !== 'INVOICED') return false;
+  if (chosenLines(form).length || (form.shipping ?? []).length) return false;
   const elements = preview.invoicedElements?.invoices ?? [];
   const selection = form.selection ?? {};
   return (
@@ -189,12 +248,17 @@ export function emptyRefundForm(
   now = new Date(),
   initial?: RefundInitial
 ): RefundForm {
-  const scope = defaultRefundScope(preview);
+  // A refund of a return: its units are chosen (an INVOICED refund).
+  const returned = initial?.reason === 'RETURN' ? returnedSelection(preview) : { selection: {}, lines: {} };
+  const prefilled = Object.keys(returned.selection).length + Object.keys(returned.lines).length > 0;
+  const scope = prefilled && refundScopes(preview).includes('INVOICED') ? 'INVOICED' : defaultRefundScope(preview);
   const p = previewForScope(preview, scope);
   return {
     scope,
     amount: formatAmountInput(defaultAmount(p, initial), locale),
-    selection: {},
+    selection: scope === 'INVOICED' ? returned.selection : {},
+    lines: scope === 'INVOICED' ? returned.lines : {},
+    shipping: [],
     reason: initial?.reason ?? '',
     description: '',
     method: p.moneyRefundable > 0 ? 'MANUAL_TRANSFER' : 'STORE_CREDIT',
@@ -212,7 +276,9 @@ export function validateRefundForm(
   form: RefundForm,
   fullPreview: RefundPreview,
   now = new Date(),
-  lineOf?: InvoiceLineLookup
+  lineOf?: InvoiceLineLookup,
+  /** The server's value of the chosen units not invoiced (`chosenLines`); null while unknown. */
+  linesValue: number | null = 0
 ): { errors: FieldError[]; input: RefundDraft | null } {
   const errors: FieldError[] = [];
   // Gift units only (total 0): a units-only refund, stored as a MANUAL_TRANSFER of 0.
@@ -237,11 +303,20 @@ export function validateRefundForm(
   const elements = fullPreview.invoicedElements?.invoices ?? [];
   const selection = form.selection ?? {};
   const items = invoiced ? refundCreditItems({ invoices: elements }, selection) : [];
+  // Elements not invoiced (2026-12-17): units of lines no invoice holds, shipping lines.
+  const lines = invoiced ? chosenLines(form) : [];
+  const shipping = invoiced ? chosenShipping(form, fullPreview) : [];
   let cents: number | null = parseMoneyToCents(form.amount);
   if (invoiced) {
-    cents = refundElementsTotal(elements, selection, lineOf);
-    if (!refundElementsFit(elements, selection)) errors.push({ path: 'items', code: 'invalid_quantity' });
-    else if (!items.length) errors.push({ path: 'items', code: 'required' });
+    const available = new Map((fullPreview.uninvoicedElements?.lines ?? []).map((l) => [l.orderLineId, l.available]));
+    const linesFit = lines.every((l) => Number.isInteger(l.quantity) && l.quantity <= (available.get(l.orderLineId) ?? 0));
+    cents =
+      refundElementsTotal(elements, selection, lineOf) +
+      (linesValue ?? 0) +
+      shipping.reduce((sum, x) => sum + x.value, 0);
+    if (!refundElementsFit(elements, selection) || !linesFit) errors.push({ path: 'items', code: 'invalid_quantity' });
+    else if (!items.length && !lines.length && !shipping.length) errors.push({ path: 'items', code: 'required' });
+    else if (lines.length && linesValue === null) errors.push({ path: 'items', code: 'quote_pending' });
   }
   const stripe = form.method === 'STRIPE';
   // Store-credit value never goes back as money (design 4.7).
@@ -280,7 +355,9 @@ export function validateRefundForm(
   // EXCESS is the server's default: only INVOICED is sent, with its elements.
   if (invoiced) {
     input.scope = 'INVOICED';
-    input.items = items;
+    if (items.length) input.items = items;
+    if (lines.length) input.lines = lines;
+    if (shipping.length) input.shipping = shipping.map((x) => ({ shippingLineId: x.shippingLineId }));
   }
   const description = form.description.trim();
   if (description) input.description = description;
@@ -309,6 +386,11 @@ export function refundServerErrors(
   const rows: Record<string, string> = {};
   const fields: FieldError[] = [];
   for (const e of list) {
+    // Elements not invoiced (`lines…`, `shipping…`): on the elements as a whole.
+    if (/^(lines|shipping)(\.|$)/.test(e.path)) {
+      fields.push({ path: 'items', code: e.code });
+      continue;
+    }
     const match = /^items\.(\d+)(\.|$)/.exec(e.path);
     if (!match) {
       fields.push({ path: e.path, code: e.code });

@@ -21,11 +21,75 @@ const ADJUSTING = ['PENDING', 'PROCESSING', 'COMPLETED'];
  * gives its amount back at once. Pass it as `creditAdjustment` to `computeTotals`.
  */
 export const invoicedRefundAdjustment = (
-  refunds: { scope?: string | null; status: string; amount: unknown }[]
+  refunds: { scope?: string | null; status: string; amount: unknown; metadata?: unknown }[]
 ): number =>
   refunds
     .filter((r) => r.scope === 'INVOICED' && ADJUSTING.includes(r.status))
-    .reduce((s, r) => s + (Number(r.amount) || 0), 0);
+    .reduce((s, r) => s + refundAdjustmentOf(r), 0);
+
+/**
+ * What one INVOICED refund takes off the total (refunds design 2026-12-17): its amount less the
+ * value of its units not invoiced (`metadata.lines`), which leave the order through a REMOVAL
+ * return instead (`returnedQuantity` and the discount share).
+ */
+export const refundAdjustmentOf = (r: { amount: unknown; metadata?: unknown }): number =>
+  Math.max(0, (Number(r.amount) || 0) - refundLinesOf(r).reduce((s, l) => s + l.value, 0));
+
+/**
+ * Units of an order line not invoiced that a refund gave back (refunds design 2026-12-17), valued
+ * as a return of them would be (`computeReturnShares`). Stored in `metadata.lines`.
+ */
+export type RefundLine = { orderLineId: number; quantity: number; value: number };
+
+/** A shipping line not invoiced that a refund gave back, whole (billing not active only). */
+export type RefundShipping = { shippingLineId: number; value: number };
+
+const metaRecord = (r: { metadata?: unknown }): Record<string, any> =>
+  r.metadata && typeof r.metadata === 'object' ? (r.metadata as Record<string, any>) : {};
+
+const intAtLeast = (v: unknown, min: number): v is number =>
+  typeof v === 'number' && Number.isInteger(v) && v >= min;
+
+/** The refund's `metadata.lines`, malformed entries dropped. */
+export const refundLinesOf = (r: { metadata?: unknown }): RefundLine[] => {
+  const raw = metaRecord(r).lines;
+  if (!Array.isArray(raw)) return [];
+  return raw.flatMap((l: any) =>
+    l && intAtLeast(l.orderLineId, 1) && intAtLeast(l.quantity, 1) && intAtLeast(l.value, 0)
+      ? [{ orderLineId: l.orderLineId, quantity: l.quantity, value: l.value }]
+      : []
+  );
+};
+
+/** The refund's `metadata.shipping`, malformed entries dropped. */
+export const refundShippingOf = (r: { metadata?: unknown }): RefundShipping[] => {
+  const raw = metaRecord(r).shipping;
+  if (!Array.isArray(raw)) return [];
+  return raw.flatMap((l: any) =>
+    l && intAtLeast(l.shippingLineId, 1) && intAtLeast(l.value, 0)
+      ? [{ shippingLineId: l.shippingLineId, value: l.value }]
+      : []
+  );
+};
+
+/** The part of a refund its credit note documents: its invoiced elements (`metadata.items`). */
+export const creditableAmountOf = (r: { amount: unknown; metadata?: unknown }): number =>
+  Math.max(
+    0,
+    (Number(r.amount) || 0) -
+      refundLinesOf(r).reduce((s, l) => s + l.value, 0) -
+      refundShippingOf(r).reduce((s, l) => s + l.value, 0)
+  );
+
+/** Shipping lines not invoiced that active refunds hold: never offered twice. */
+export const refundedShippingLineIds = (
+  refunds: { scope?: string | null; status: string; metadata?: unknown }[]
+): Set<number> =>
+  new Set(
+    refunds
+      .filter((r) => r.scope === 'INVOICED' && ADJUSTING.includes(r.status))
+      .flatMap((r) => refundShippingOf(r).map((s) => s.shippingLineId))
+  );
 
 /**
  * Design 4.7: value paid by store credit is never given back as money. Money refunds
@@ -239,7 +303,7 @@ export const refundElementsConflict = (p: {
 /** Σ of the active legacy INVOICED refunds (no items) without a credit note: they reserve by amount. */
 export const legacyReservedAmount = (refunds: RefundLike[], docs: InvoiceDoc[]): number =>
   reservingRefunds(refunds, docs)
-    .filter((r) => !refundItemsOf(r))
+    .filter((r) => !refundItemsOf(r) && !refundLinesOf(r).length && !refundShippingOf(r).length)
     .reduce((s, r) => s + (Number(r.amount) || 0), 0);
 
 /**

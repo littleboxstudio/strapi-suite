@@ -17,6 +17,19 @@
       "relation": "manyToOne",
       "target": "plugin::littlebox-strapi-suite.ltb-st-module-ecommerce-order"
     },
+    "kind": {
+      "type": "enumeration",
+      "enum": [
+        "PHYSICAL",
+        "REMOVAL"
+      ]
+    },
+    "refundId": {
+      "type": "integer"
+    },
+    "cancelledAt": {
+      "type": "datetime"
+    },
     "items": {
       "type": "json"
     },

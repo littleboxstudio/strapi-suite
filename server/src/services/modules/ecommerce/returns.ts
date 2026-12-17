@@ -3,13 +3,15 @@ import { PLUGIN_ID, LtbConfigs } from '../../../config';
 import { EcommerceValidationError, type ValidationIssue } from './errors';
 import { isUniqueViolation } from './dbErrors';
 import { computeTotals, type OrderActionKey } from './domain/orders';
-import {
-  returnableQuantities,
-  validateRefundCreditedReturn,
-  validateReturnRequest,
-} from './domain/fulfillment';
+import { returnableQuantities, validateReturnRequest } from './domain/fulfillment';
 import { computeReturnShares } from './domain/returnShares';
-import { invoicedRefundAdjustment, refundableAmount, refundReservationDocs } from './domain/refunds';
+import {
+  invoicedRefundAdjustment,
+  refundLinesOf,
+  refundableAmount,
+  refundReservationDocs,
+  type RefundLine,
+} from './domain/refunds';
 import type { OrderState } from './orders';
 import type { OrderHistoryEntry } from './orderHistory';
 import type { StockMoveInput } from './stock';
@@ -38,6 +40,8 @@ export type ReturnItemView = {
 
 export type ReturnView = {
   id: number;
+  /** PHYSICAL (goods only, 2026-12-17) or null for a return registered before (it lowered the total). */
+  kind: 'PHYSICAL' | null;
   items: ReturnItemView[];
   grossValue: number;
   discountShare: number;
@@ -79,6 +83,7 @@ const returnItemsOf = (row: any): ReturnItemView[] => {
 
 const toView = (row: any): ReturnView => ({
   id: row.id,
+  kind: row.kind === 'PHYSICAL' ? 'PHYSICAL' : null,
   items: returnItemsOf(row),
   grossValue: num(row.grossValue),
   discountShare: num(row.discountShare),
@@ -112,17 +117,33 @@ const normalizeInput = (input: ReturnInput) => {
   };
 };
 
+/** A unit not invoiced a refund may take out of the order (refunds design 2026-12-17). */
+export type RemovableLine = {
+  orderLineId: number;
+  sku: string;
+  name: string;
+  option: string | null;
+  /** Units the order still keeps that no invoice holds. */
+  available: number;
+};
+
+export type RemovalQuote = {
+  /** The value of the units, as a return of them was valued (`computeReturnShares`). */
+  value: number;
+  lines: RefundLine[];
+};
+
+const ADJUSTING = ['PENDING', 'PROCESSING', 'COMPLETED'];
+
 /**
- * Returns (design 4.11): shipped units coming back, each line restocked or not. A return lowers
- * the order total (and takes its share of the order discount back) but never refunds: the
- * admin refunds through `EcommerceRefundService` (reason RETURN), capped at the excess. It
- * changes neither the shipments nor the FulfillmentStatus.
+ * Returns (refunds design 2026-12-17): a return is the goods coming back (PHYSICAL row): units,
+ * restock and reason. It changes neither the total, the discount nor the payment status; the admin
+ * refunds through `EcommerceRefundService`, choosing the elements.
  *
- * The discount share (C1, `computeReturnShares`): a line on a whole-item invoice gives back its
- * invoice line's share (the RETURN credit note's rule, so refund and credit note match to the
- * cent); other lines the pro-rata share of the order discounts not invoiced. The row records the
- * share against the discount items it came from, so the discount items keep adding up to the
- * stored order discount.
+ * The financial removal a return used to do (units out of the order, their share of the order
+ * discount back) is now done for a refund of units not invoiced: a REMOVAL row linked to the
+ * refund (`applyRemoval`), undone when that refund stops holding (`syncRemoval`). The discount share
+ * (C1, `computeReturnShares`) is unchanged.
  */
 const EcommerceReturnService = ({ strapi }: { strapi: Core.Strapi }) => {
   const uids = () => {
@@ -153,12 +174,13 @@ const EcommerceReturnService = ({ strapi }: { strapi: Core.Strapi }) => {
     return row;
   };
 
+  /** The order's returns as the admin lists them: goods only (REMOVAL rows belong to refunds). */
   const listForOrder = async (orderId: number): Promise<ReturnView[]> => {
     const rows: any[] = await strapi.db.query(uids().orderReturn).findMany({
       where: { order: { id: Number(orderId) } },
       orderBy: { id: 'asc' },
     });
-    return rows.map(toView);
+    return rows.filter((r) => r.kind !== 'REMOVAL').map(toView);
   };
 
   /** What is left to refund once in-flight refunds are counted, for the UI to offer. */
@@ -167,8 +189,8 @@ const EcommerceReturnService = ({ strapi }: { strapi: Core.Strapi }) => {
     return refundableAmount(state.summary, state.inFlightRefunds);
   };
 
-  /** The shares of a return of `lines` on the order as it is now (the same rule `register` uses). */
-  const sharesFor = (state: any, lines: ReturnInput['lines']) =>
+  /** The shares of taking `lines` out of the order as it is now (`computeReturnShares`). */
+  const sharesFor = (state: any, lines: { orderLineId: number; quantity: number }[]) =>
     computeReturnShares({
       lines: state.lines.map((l: any) => ({
         id: l.id,
@@ -186,25 +208,38 @@ const EcommerceReturnService = ({ strapi }: { strapi: Core.Strapi }) => {
       previous: state.invoicing.returnShares,
     });
 
-  /**
-   * What registering a return of `lines` would give back, without writing anything: the value per
-   * line and in total (what the customer effectively paid for those units) and the discount share.
-   */
+  /** Physical units of `lines` that may come back: shipped and not returned yet. */
+  const validateLines = (state: OrderState, lines: ReturnInput['lines']) => {
+    const issues = validateReturnRequest(
+      returnableQuantities(
+        state.lines.map((l: any) => ({ id: l.id, physicallyReturned: l.physicallyReturned ?? 0 })),
+        new Map(state.lines.map((l: any) => [l.id, l.shipped]))
+      ),
+      lines
+    );
+    if (issues.length) throw new EcommerceValidationError('Invalid return', issues);
+  };
+
+  /** A line's units valued at their price (information only: a return moves no money). */
+  const lineValue = (l: any, quantity: number) => Math.max(0, num(l.unitPrice) - num(l.unitDiscount)) * quantity;
+
+  /** What registering a return of `lines` would record, without writing anything. */
   const preview = async (
     rawOrderId: number | string,
     lines: ReturnInput['lines']
   ): Promise<{ refundableValue: number; discountShare: number; items: { orderLineId: number; quantity: number; value: number }[] }> => {
     const state = await orders().computeOrderState(Number(rawOrderId));
     orders().assertAction(state, 'REGISTER_RETURN');
-    const shipped = new Map(state.lines.map((l: any) => [l.id, l.shipped]));
-    const issues = validateReturnRequest(returnableQuantities(state.lines, shipped), lines);
-    if (!issues.length) issues.push(...validateRefundCreditedReturn(state.lines, lines));
-    if (issues.length) throw new EcommerceValidationError('Invalid return', issues);
-    const computed = sharesFor(state, lines);
+    validateLines(state, lines);
+    const byId = new Map(state.lines.map((l: any) => [l.id, l]));
     return {
-      refundableValue: computed.refundableValue,
-      discountShare: computed.discountShare,
-      items: computed.items.map((i: any) => ({ orderLineId: i.orderLineId, quantity: i.quantity, value: i.value })),
+      refundableValue: 0,
+      discountShare: 0,
+      items: lines.map((r) => ({
+        orderLineId: r.orderLineId,
+        quantity: r.quantity,
+        value: lineValue(byId.get(r.orderLineId), r.quantity),
+      })),
     };
   };
 
@@ -236,90 +271,49 @@ const EcommerceReturnService = ({ strapi }: { strapi: Core.Strapi }) => {
 
         const state = await orders().computeOrderState(orderId);
         orders().assertAction(state, 'REGISTER_RETURN');
-        const shipped = new Map(state.lines.map((l) => [l.id, l.shipped]));
-        const issues = validateReturnRequest(returnableQuantities(state.lines, shipped), n.lines);
-        // Units a REFUND credit note credited never come back (plan 15).
-        if (!issues.length) issues.push(...validateRefundCreditedReturn(state.lines, n.lines));
-        if (issues.length) throw new EcommerceValidationError('Invalid return', issues);
+        validateLines(state, n.lines);
 
         const order = state.order;
-        const orderDiscountBefore = num(order.orderDiscount);
-        const computed = sharesFor(state, n.lines);
         // A cancelled order already put every held unit back: restocking again would count
         // the unit twice.
         const cancelled = order.orderStatus === 'CANCELLED';
         const lineById = new Map(state.lines.map((l) => [l.id, l]));
-        const restockOf = new Map(n.lines.map((r) => [r.orderLineId, r.restock]));
-        const items: ReturnItemView[] = computed.items.map((i) => {
-          const l = lineById.get(i.orderLineId)!;
+        const merged = new Map<number, { quantity: number; restock: boolean }>();
+        for (const r of n.lines) {
+          const prev = merged.get(r.orderLineId);
+          merged.set(r.orderLineId, {
+            quantity: (prev?.quantity ?? 0) + r.quantity,
+            restock: (prev?.restock ?? false) || r.restock === true,
+          });
+        }
+        const items: ReturnItemView[] = [...merged].map(([orderLineId, r]) => {
+          const l = lineById.get(orderLineId)!;
           return {
             orderLineId: l.id,
             sku: l.sku,
             name: l.name,
             option: l.option ?? null,
-            quantity: i.quantity,
-            restock: !cancelled && restockOf.get(i.orderLineId) === true,
-            value: i.value,
+            quantity: r.quantity,
+            restock: !cancelled && r.restock,
+            value: lineValue(l, r.quantity),
           };
         });
+        const grossValue = items.reduce((sum, i) => sum + i.value, 0);
 
         const created = await strapi.db.query(u.orderReturn).create({
           data: {
             order: orderId,
-            items: { lines: items, ...computed.record },
-            grossValue: computed.grossValue,
-            discountShare: computed.discountShare,
-            refundableValue: computed.refundableValue,
+            kind: 'PHYSICAL',
+            items: { lines: items },
+            grossValue,
+            discountShare: 0,
+            refundableValue: 0,
             reason: n.reason,
             notes: n.notes,
             idempotencyKey: n.idempotencyKey,
             actor,
           },
         });
-
-        for (const item of items) {
-          const l = lineById.get(item.orderLineId)!;
-          await strapi.db.query(u.orderLine).update({
-            where: { id: l.id },
-            data: { returnedQuantity: l.returnedQuantity + item.quantity },
-          });
-        }
-
-        // Totals: the returned units leave the subtotal and their share of the order discount
-        // leaves the stored discount. On a CANCELLED order the stored totals are informational
-        // (the financial summary of a cancelled order ignores the total) but are still kept equal
-        // to the current lines, so invoice reconciliation and credit notes stay aligned.
-        // The ARCHIVED guard is defence in depth only: archive takes the same order lock and
-        // `assertAction` above already refused archived orders.
-        const storedLines: any[] = await strapi.db
-          .query(u.orderLine)
-          .findMany({ where: { order: orderId } });
-        const totals = computeTotals(
-          storedLines.map((l) => ({
-            unitPrice: num(l.unitPrice),
-            unitDiscount: num(l.unitDiscount),
-            quantity: num(l.quantity),
-            returnedQuantity: num(l.returnedQuantity),
-          })),
-          {
-            orderDiscount: orderDiscountBefore - computed.discountShare,
-            shippingOriginal: num(order.shippingOriginal),
-            shippingDiscount: num(order.shippingDiscount),
-            creditAdjustment: invoicedRefundAdjustment(state.refunds),
-          }
-        );
-        const { count } = await strapi.db.query(u.order).updateMany({
-          where: { id: orderId, orderStatus: { $ne: 'ARCHIVED' } },
-          data: {
-            itemsOriginal: totals.itemsOriginal,
-            productDiscount: totals.productDiscount,
-            subtotal: totals.subtotal,
-            orderDiscount: totals.orderDiscount,
-            shippingTotal: totals.shippingTotal,
-            total: totals.total,
-          },
-        });
-        orders().assertAction(state, 'REGISTER_RETURN', count > 0);
 
         for (const item of items) {
           const l = lineById.get(item.orderLineId)!;
@@ -337,30 +331,19 @@ const EcommerceReturnService = ({ strapi }: { strapi: Core.Strapi }) => {
         await history().record({
           orderId,
           type: 'RETURN_REGISTERED',
-          description: `Return #${created.id} registered: ${computed.refundableValue} cents`,
-          previousValue: { orderDiscount: orderDiscountBefore, total: num(order.total) },
+          description: `Return #${created.id} registered: ${items.reduce((sum, i) => sum + i.quantity, 0)} unit(s)`,
+          previousValue: null,
           newValue: {
             returnId: created.id,
-            lines: items.map((i) => ({
-              orderLineId: i.orderLineId,
-              quantity: i.quantity,
-              restock: i.restock,
-              value: i.value,
-            })),
-            grossValue: computed.grossValue,
-            discountShare: computed.discountShare,
-            refundableValue: computed.refundableValue,
-            orderDiscount: totals.orderDiscount,
-            total: totals.total,
+            lines: items.map((i) => ({ orderLineId: i.orderLineId, quantity: i.quantity, restock: i.restock })),
           },
           actor,
         });
-        await orders().recalculate(orderId, { actor });
 
         collector.emit({
           type: 'RETURN_REGISTERED',
           orderId,
-          payload: { returnId: created.id, refundableValue: computed.refundableValue },
+          payload: { returnId: created.id, refundableValue: 0 },
         });
         return created;
       });
@@ -376,7 +359,214 @@ const EcommerceReturnService = ({ strapi }: { strapi: Core.Strapi }) => {
     return answer(row);
   };
 
-  return { register, preview, listForOrder };
+  // -------------------------------------------------------------------------
+  // Units a refund takes out of the order (REMOVAL)
+  // -------------------------------------------------------------------------
+
+  /**
+   * The order lines a refund may take units of without an invoice: no invoice holds any of the
+   * line's units (a partly invoiced line is invoiced first), the line has a value (gifts are given
+   * back with their invoice) and it keeps units. Units of an OPEN order only.
+   */
+  const removableLines = (state: OrderState): RemovableLine[] =>
+    state.order.orderStatus !== 'OPEN'
+      ? []
+      : state.lines
+          .filter((l) => l.invoiced === 0 && l.unitPrice - l.unitDiscount > 0)
+          .map((l) => ({
+            orderLineId: l.id,
+            sku: l.sku,
+            name: l.name,
+            option: l.option ?? null,
+            available: Math.max(0, l.quantity - l.returnedQuantity),
+          }))
+          .filter((l) => l.available > 0);
+
+  const linesInvalid = (path: string) =>
+    new EcommerceValidationError('Invalid refund', [{ path, code: 'REFUND_LINES_INVALID' }]);
+
+  /** The requested lines, merged and checked against `removableLines`. */
+  const normalizeRemoval = (state: OrderState, raw: unknown): { orderLineId: number; quantity: number }[] => {
+    if (!Array.isArray(raw)) throw linesInvalid('lines');
+    const offered = new Map(removableLines(state).map((l) => [l.orderLineId, l.available]));
+    const merged = new Map<number, number>();
+    raw.forEach((entry, i) => {
+      const e: Record<string, unknown> = entry && typeof entry === 'object' ? (entry as any) : {};
+      const id = Number(e.orderLineId);
+      const quantity = Number(e.quantity);
+      if (!offered.has(id) || !Number.isInteger(quantity) || quantity < 1) throw linesInvalid(`lines.${i}`);
+      merged.set(id, (merged.get(id) ?? 0) + quantity);
+    });
+    for (const [id, quantity] of merged) if (quantity > offered.get(id)!) throw linesInvalid('lines');
+    return [...merged].map(([orderLineId, quantity]) => ({ orderLineId, quantity }));
+  };
+
+  /** The value of taking `raw` lines out of the order now, for the refund modal and the refund. */
+  const quoteRemoval = (state: OrderState, raw: unknown): RemovalQuote => {
+    const lines = normalizeRemoval(state, raw);
+    if (!lines.length) return { value: 0, lines: [] };
+    const computed = sharesFor(state, lines);
+    const out = computed.items.map((i) => ({
+      orderLineId: i.orderLineId,
+      quantity: i.quantity,
+      value: i.value - i.share,
+    }));
+    return { value: out.reduce((s, l) => s + l.value, 0), lines: out };
+  };
+
+  /** Stored totals of the order as its lines and discount are now (after a REMOVAL change). */
+  const storeTotals = async (orderId: number, order: any, orderDiscount: number) => {
+    const u = uids();
+    const storedLines: any[] = await strapi.db.query(u.orderLine).findMany({ where: { order: orderId } });
+    const refunds: any[] = await strapi.db.query(u.refund).findMany({ where: { order: { id: orderId } } });
+    const totals = computeTotals(
+      storedLines.map((l) => ({
+        unitPrice: num(l.unitPrice),
+        unitDiscount: num(l.unitDiscount),
+        quantity: num(l.quantity),
+        returnedQuantity: num(l.returnedQuantity),
+      })),
+      {
+        orderDiscount,
+        shippingOriginal: num(order.shippingOriginal),
+        shippingDiscount: num(order.shippingDiscount),
+        creditAdjustment: invoicedRefundAdjustment(refunds),
+      }
+    );
+    await strapi.db.query(u.order).updateMany({
+      where: { id: orderId, orderStatus: { $ne: 'ARCHIVED' } },
+      data: {
+        itemsOriginal: totals.itemsOriginal,
+        productDiscount: totals.productDiscount,
+        subtotal: totals.subtotal,
+        orderDiscount: totals.orderDiscount,
+        shippingTotal: totals.shippingTotal,
+        total: totals.total,
+      },
+    });
+  };
+
+  /** The live REMOVAL row of a refund, if any. */
+  const liveRemoval = async (refundId: number) =>
+    strapi.db.query(uids().orderReturn).findOne({
+      where: { kind: 'REMOVAL', refundId, cancelledAt: { $null: true } },
+    });
+
+  /**
+   * Takes `lines` (already quoted) out of the order for refund `refundId`, under the caller's
+   * transaction and order lock: a REMOVAL row with the discount shares, `returnedQuantity` up and
+   * the stored totals. Throws `REFUND_LINES_INVALID` when the units are no longer available.
+   */
+  const applyRemoval = async (
+    orderId: number,
+    refundId: number,
+    lines: { orderLineId: number; quantity: number }[],
+    actor: string
+  ): Promise<void> => {
+    if (!lines.length || (await liveRemoval(refundId))) return;
+    const u = uids();
+    const state = await orders().computeOrderState(orderId);
+    const request = normalizeRemoval(state, lines);
+    const computed = sharesFor(state, request);
+    const lineById = new Map(state.lines.map((l) => [l.id, l]));
+    const items = computed.items.map((i) => {
+      const l = lineById.get(i.orderLineId)!;
+      return {
+        orderLineId: l.id,
+        sku: l.sku,
+        name: l.name,
+        option: l.option ?? null,
+        quantity: i.quantity,
+        restock: false,
+        value: i.value - i.share,
+      };
+    });
+    const previousRows: any[] = await strapi.db.query(u.orderReturn).findMany({
+      where: { kind: 'REMOVAL', refundId },
+    });
+    await strapi.db.query(u.orderReturn).create({
+      data: {
+        order: orderId,
+        kind: 'REMOVAL',
+        refundId,
+        items: { lines: items, ...computed.record },
+        grossValue: computed.grossValue,
+        discountShare: computed.discountShare,
+        refundableValue: computed.refundableValue,
+        reason: 'REFUND',
+        notes: null,
+        // A refund removes again after it was undone (Stripe completed it late): a new key.
+        idempotencyKey: `refund-removal:${refundId}:${previousRows.length + 1}`,
+        actor,
+      },
+    });
+    for (const item of items) {
+      const l = lineById.get(item.orderLineId)!;
+      await strapi.db.query(u.orderLine).update({
+        where: { id: l.id },
+        data: { returnedQuantity: l.returnedQuantity + item.quantity },
+      });
+    }
+    await storeTotals(orderId, state.order, num(state.order.orderDiscount) - computed.discountShare);
+  };
+
+  /** Gives the units of a refund's live REMOVAL back to the order (its refund stopped holding). */
+  const revertRemoval = async (orderId: number, refundId: number): Promise<boolean> => {
+    const row = await liveRemoval(refundId);
+    if (!row) return false;
+    const u = uids();
+    await strapi.db.query(u.orderReturn).update({
+      where: { id: row.id },
+      data: { cancelledAt: new Date().toISOString() },
+    });
+    const order = await strapi.db.query(u.order).findOne({ where: { id: orderId } });
+    for (const item of returnItemsOf(row)) {
+      const line = await strapi.db.query(u.orderLine).findOne({ where: { id: item.orderLineId } });
+      if (!line) continue;
+      await strapi.db.query(u.orderLine).update({
+        where: { id: line.id },
+        data: { returnedQuantity: Math.max(0, num(line.returnedQuantity) - item.quantity) },
+      });
+    }
+    await storeTotals(orderId, order, num(order?.orderDiscount) + num(row.discountShare));
+    return true;
+  };
+
+  /**
+   * Keeps a refund's units in step with its status, under the caller's transaction and order lock:
+   * a holding refund (PENDING, PROCESSING, COMPLETED, not removed) with `metadata.lines` has them
+   * out of the order; any other has them back. Returns `conflict` when a holding refund's units are
+   * no longer available (e.g. Stripe completed it late and they were refunded again meanwhile).
+   */
+  const syncRemoval = async (
+    orderId: number,
+    refund: any,
+    actor: string
+  ): Promise<'applied' | 'reverted' | 'unchanged' | 'conflict'> => {
+    const lines = refundLinesOf(refund);
+    if (!lines.length) return 'unchanged';
+    const holds = refund.scope === 'INVOICED' && ADJUSTING.includes(refund.status) && refund.metadata?.removed !== true;
+    if (!holds) return (await revertRemoval(orderId, refund.id)) ? 'reverted' : 'unchanged';
+    if (await liveRemoval(refund.id)) return 'unchanged';
+    try {
+      await applyRemoval(orderId, refund.id, lines, actor);
+      return 'applied';
+    } catch (err) {
+      if (err instanceof EcommerceValidationError) return 'conflict';
+      throw err;
+    }
+  };
+
+  return {
+    register,
+    preview,
+    listForOrder,
+    removableLines,
+    quoteRemoval,
+    applyRemoval,
+    revertRemoval,
+    syncRemoval,
+  };
 };
 
 export default EcommerceReturnService;

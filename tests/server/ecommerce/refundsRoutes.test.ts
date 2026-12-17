@@ -11,6 +11,7 @@ const N = 'EcommerceNotificationController';
 const expected: [string, string, string, string][] = [
   ['GET', `${A}/orders/:id/refunds/preview`, `${R}.preview`, P.ordersRead],
   ['GET', `${A}/orders/:id/refunds`, `${R}.list`, P.ordersRead],
+  ['POST', `${A}/orders/:id/refunds/quote`, `${R}.quote`, P.ordersRead],
   ['POST', `${A}/orders/:id/refunds`, `${R}.create`, P.refundsManage],
   ['POST', `${A}/refunds/:id/resume`, `${R}.resume`, P.refundsManage],
   ['POST', `${A}/refunds/:id/mark-failed`, `${R}.markFailed`, P.refundsManage],

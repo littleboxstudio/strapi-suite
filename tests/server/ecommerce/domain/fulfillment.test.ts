@@ -100,11 +100,11 @@ describe('validateDeliveryDate', () => {
 });
 
 describe('returns', () => {
-  it('returnableQuantities = shipped - returned, floored at 0', () => {
+  it('returnableQuantities = shipped - physically returned, floored at 0', () => {
     const r = returnableQuantities(
       [
-        { id: 1, returnedQuantity: 2 },
-        { id: 2, returnedQuantity: 5 },
+        { id: 1, physicallyReturned: 2 },
+        { id: 2, physicallyReturned: 5 },
       ],
       new Map([
         [1, 5],

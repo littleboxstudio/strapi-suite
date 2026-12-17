@@ -308,6 +308,25 @@ const OrderDetailPage = () => {
             }
           />
         )}
+        {order.orderStatus === 'OPEN' && (order.returnsToRefund ?? 0) > 0 && (
+          // Goods came back that no refund gives back yet (a return is goods only): the order
+          // stays paid until the merchant refunds them (or decides not to).
+          <NoticeBar
+            text={t('ecommerce.orders.returnToRefund.text', { count: order.returnsToRefund })}
+            actions={
+              refundActions.length && order.availableActions.includes('REFUND') ? (
+                <Button
+                  variant="secondary"
+                  size="S"
+                  disabled={busy}
+                  onClick={() => dispatchModal({ type: 'OPEN', action: 'REFUND', initial: { reason: 'RETURN' } })}
+                >
+                  {t('ecommerce.orders.detail.actions.REFUND')}
+                </Button>
+              ) : undefined
+            }
+          />
+        )}
         {order.availableActions.includes('REFUND') && order.summary.excess > 0 && (
           // The customer paid more than the order now costs: remind the merchant to refund it.
           <NoticeBar
