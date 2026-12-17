@@ -41,7 +41,7 @@ const HomePage = () => {
             window.open('https://www.npmjs.com/package/@littlebox/strapi-suite', '_blank')
           }
         >
-          v1.0.61
+          v1.0.62
         </Button>
         <Button
           size="S"
