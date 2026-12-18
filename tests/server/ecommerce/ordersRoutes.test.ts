@@ -26,6 +26,7 @@ const orders: [string, string, string, string][] = [
   ['POST', `${O}/applicable-promotions`, 'applicablePromotions', P.ordersManage],
   ['GET', `${O}/variant-search`, 'variantSearch', P.ordersManage],
   ['GET', `${O}/pickup-points`, 'pickupPoints', P.ordersManage],
+  ['GET', `${O}/ctt/pickup-points`, 'cttPickupPoints', P.ordersManage],
   ['GET', `${O}/:id`, 'get', P.ordersRead],
   ['POST', `${O}/:id/payments`, 'addPayment', P.ordersManage],
   ['POST', `${O}/:id/payment-instructions`, 'sendPaymentInstructions', P.paymentsManage],
@@ -87,6 +88,7 @@ describe('ecommerce order routes', () => {
     expect(idx('GET', `${O}/locales`)).toBeLessThan(id);
     expect(idx('GET', `${O}/variant-search`)).toBeLessThan(id);
     expect(idx('GET', `${O}/pickup-points`)).toBeLessThan(id);
+    expect(idx('GET', `${O}/ctt/pickup-points`)).toBeLessThan(id);
     expect(idx('POST', `${O}/shipping-quote`)).toBeLessThan(idx('POST', `${O}/:id/cancel`));
     expect(idx('POST', `${O}/quote`)).toBeLessThan(idx('POST', `${O}/:id/payments`));
   });

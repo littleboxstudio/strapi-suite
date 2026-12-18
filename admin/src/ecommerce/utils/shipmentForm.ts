@@ -1,4 +1,12 @@
-import type { CreateShipmentInput, Order, OrderStatus, PickupStore, ShipMethodOption, ShipmentView } from '../orderTypes';
+import type {
+  CreateShipmentInput,
+  DeliveryState,
+  Order,
+  OrderStatus,
+  PickupStore,
+  ShipMethodOption,
+  ShipmentView,
+} from '../orderTypes';
 import { STORE_PICKUP_ID, pickupErrorId } from './pickupPoints';
 
 /** Mirror the server limits. */
@@ -359,4 +367,20 @@ export function shipmentActions(
   const cancellable = s.status === 'FAILED' || (active && !delivered);
   if (manage && cancellable) out.push('CANCEL');
   return out;
+}
+
+/**
+ * The carrier's delivery state shown under an ACTIVE shipment's delivery badge
+ * (`ecommerce.orders.shipments.deliveryState.<state>`), or null: none yet, or a delivered shipment
+ * (the badge says it) unless it was returned. A return is a warning for the admin (spec 8.2).
+ */
+export function deliveryStateNote(
+  s: Pick<ShipmentView, 'status' | 'deliveryStatus' | 'deliveryState'>
+): { state: DeliveryState; tone: 'danger600' | 'warning600' | 'neutral600' } | null {
+  const state = s.deliveryState;
+  if (s.status !== 'ACTIVE' || !state) return null;
+  // Delivered: the badge says it; only a later return is worth a note.
+  if (s.deliveryStatus === 'DELIVERED' && state !== 'RETURNED') return null;
+  const tone = state === 'RETURNED' ? 'danger600' : state === 'FAILED_ATTEMPT' || state === 'ON_HOLD' ? 'warning600' : 'neutral600';
+  return { state, tone };
 }

@@ -27,6 +27,9 @@ import EcommerceStoreCreditService from './modules/ecommerce/storeCredits';
 import EcommerceRefundService from './modules/ecommerce/refunds';
 import EcommerceNotificationService from './modules/ecommerce/notifications';
 import EcommerceShipmentService from './modules/ecommerce/shipments';
+import EcommerceCttDocumentService from './modules/ecommerce/cttDocuments';
+import EcommerceCttHandoverService from './modules/ecommerce/cttHandovers';
+import EcommerceCttPickupPointService from './modules/ecommerce/cttPickupPoints';
 import EcommerceReturnService from './modules/ecommerce/returns';
 import EcommerceInvoiceService from './modules/ecommerce/invoices';
 import EcommercePromotionService from './modules/ecommerce/promotions';
@@ -76,6 +79,9 @@ export default {
   EcommerceRefundService,
   EcommerceNotificationService,
   EcommerceShipmentService,
+  EcommerceCttDocumentService,
+  EcommerceCttHandoverService,
+  EcommerceCttPickupPointService,
   EcommerceReturnService,
   EcommerceInvoiceService,
   EcommercePromotionService,

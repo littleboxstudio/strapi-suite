@@ -21,6 +21,19 @@ describe('handleDomainError (fulfillment)', () => {
     }
   });
 
+  it('a carrier error with details (CTT messages, products without customs data) forwards them', () => {
+    const ctx = mkCtx();
+    const err = new EcommerceCarrierError('CUSTOMS_DATA_MISSING', 'Missing', false, [{ productId: 1, name: 'Shirt' }]);
+    handleDomainError(ctx, err, labels);
+    expect(ctx.badRequest).toHaveBeenCalledWith('Missing', {
+      code: 'CUSTOMS_DATA_MISSING',
+      details: [{ productId: 1, name: 'Shirt' }],
+    });
+    const empty = mkCtx();
+    handleDomainError(empty, new EcommerceCarrierError('CTT_REQUEST_FAILED', 'x', false, []), labels);
+    expect(empty.badRequest).toHaveBeenCalledWith('x', { code: 'CTT_REQUEST_FAILED' });
+  });
+
   it('defaults the message to the code and keeps the uncertain flag', () => {
     const e = new EcommerceBillingError('BILLING_REQUEST_FAILED', undefined, true);
     expect(e.message).toBe('BILLING_REQUEST_FAILED');

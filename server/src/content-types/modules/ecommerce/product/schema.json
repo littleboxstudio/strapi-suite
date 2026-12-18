@@ -57,6 +57,17 @@
       "relation": "oneToMany",
       "target": "plugin::littlebox-strapi-suite.ltb-st-module-ecommerce-collection-product",
       "mappedBy": "product"
+    },
+    "hsCode": {
+      "type": "string",
+      "maxLength": 10
+    },
+    "originCountry": {
+      "type": "string",
+      "maxLength": 2
+    },
+    "position": {
+      "type": "integer"
     }
   },
   "pluginOptions": {

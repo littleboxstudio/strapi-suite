@@ -80,10 +80,12 @@ export type StorefrontOrderInput = {
   /**
    * Required with a pickup method, ignored with any other: DPD Pickup (spec 5.2), the point found
    * by the pickup search; Store pickup (store pickup spec 5), the id of one of the stores in the
-   * option's `pickupPoints`.
+   * option's `pickupPoints`; a CTT point service (Ruling 11), a PuP ID from
+   * `/shipping/ctt/pickup-points`, confirmed against the module's local copy as offered. Checked
+   * by `orders.create` before its transaction, so a refusal consumes nothing.
    */
   pickupPointId?: string;
-  /** DPD Pickup: the postal code the point was searched by; absent = the shipping address postal code. Ignored for Store pickup. */
+  /** DPD Pickup: the postal code the point was searched by; absent = the shipping address postal code. Ignored for Store pickup and CTT points. */
   pickupPostalCode?: string;
 };
 

@@ -140,7 +140,8 @@ describe('EcommerceProductService', () => {
     const res = await service.list({ page: 2 });
     expect(res.results).toHaveLength(50);
     expect(res.pagination).toEqual({ page: 2, pageSize: 50, total: 120, pageCount: 3 });
-    expect(res.results[0].id).toBeGreaterThan(res.results[49].id);
+    // Catalog order: new products go to the end, so the second page holds the 51st to the 100th.
+    expect(res.results.map((r) => r.name)).toEqual(Array.from({ length: 50 }, (_, i) => `P${i + 50}`));
   });
 
   it('list searches by SKU', async () => {
@@ -843,7 +844,8 @@ describe('EcommerceProductService — organization', () => {
     const { id: c } = await s.service.create(input('C', [variant('C-1')], { tagIds: [s.sale] }));
     const ids = async (filters: any) => (await s.service.list({ page: 1, ...filters })).results.map((r: any) => r.id);
 
-    expect(await ids({ categoryId: s.clothing })).toEqual([b, a]);
+    // Catalog order: new products go to the end.
+    expect(await ids({ categoryId: s.clothing })).toEqual([a, b]);
     expect(await ids({ categoryId: s.linen })).toEqual([a]);
     expect(await ids({ tagId: s.summer })).toEqual([a]);
     expect(await ids({ tagId: s.sale })).toEqual([c]);
@@ -887,5 +889,140 @@ describe('EcommerceProductService — organization', () => {
     expect(id).toBeGreaterThan(0);
     expect(s.strapi.log.warn).toHaveBeenCalledWith(expect.stringContaining('SyncError'));
     expect(s.strapi.log.warn).not.toHaveBeenCalledWith(expect.stringContaining('boom secret'));
+  });
+});
+
+describe('EcommerceProductService — catalog order', () => {
+  const position = (tables: any, id: number) => tables[UIDS.product].find((p: any) => p.id === id).position;
+
+  it('create puts a new product at max + 1 when every product is positioned (0 for the first)', async () => {
+    const { service, tables } = makeStrapi();
+    const a = await service.create(input('A', [variant('A1')]));
+    expect(position(tables, a.id)).toBe(0);
+    const b = await service.create(input('B', [variant('B1')]));
+    expect(position(tables, b.id)).toBe(1);
+    tables[UIDS.product].find((p: any) => p.id === a.id).position = 7;
+    const c = await service.create(input('C', [variant('C1')]));
+    expect(position(tables, c.id)).toBe(8);
+    expect((await service.list({ page: 1 })).results.map((r) => r.id)).toEqual([b.id, a.id, c.id]);
+  });
+
+  it('create leaves the position null when products without one exist, and lists it last', async () => {
+    const { service, tables } = makeStrapi();
+    const a = await service.create(input('A', [variant('A1')]));
+    const b = await service.create(input('B', [variant('B1')]));
+    // A store from before the ordering: no product has a position.
+    for (const p of tables[UIDS.product]) p.position = null;
+    const c = await service.create(input('C', [variant('C1')]));
+    expect(position(tables, c.id)).toBeNull();
+    expect((await service.list({ page: 1 })).results.map((r) => r.id)).toEqual([a.id, b.id, c.id]);
+    // Once a product is moved every product is positioned, and new ones go to max + 1.
+    await service.move(c.id, 1);
+    const d = await service.create(input('D', [variant('D1')]));
+    expect(position(tables, d.id)).toBe(3);
+  });
+
+  it('list follows the catalog order (unpositioned last, by id), search included', async () => {
+    const { service, tables } = makeStrapi();
+    const a = await service.create(input('Camisa A', [variant('A1')]));
+    const b = await service.create(input('Camisa B', [variant('B1')]));
+    const c = await service.create(input('Calças C', [variant('C1')]));
+    tables[UIDS.product].find((p: any) => p.id === a.id).position = null;
+    tables[UIDS.product].find((p: any) => p.id === b.id).position = 5;
+    tables[UIDS.product].find((p: any) => p.id === c.id).position = 1;
+    expect((await service.list({ page: 1 })).results.map((r) => r.id)).toEqual([c.id, b.id, a.id]);
+    expect((await service.list({ page: 1, search: 'camisa' })).results.map((r) => r.id)).toEqual([b.id, a.id]);
+  });
+
+  it("list answers each product's 1-based place among ALL products, also when searching", async () => {
+    const { service } = makeStrapi();
+    const a = await service.create(input('Camisa A', [variant('A1')]));
+    const b = await service.create(input('Calças B', [variant('B1')]));
+    const c = await service.create(input('Camisa C', [variant('C1')]));
+    await service.move(c.id, 1);
+    const all = await service.list({ page: 1 });
+    expect(all.results.map((r) => [r.id, r.position])).toEqual([
+      [c.id, 1],
+      [a.id, 2],
+      [b.id, 3],
+    ]);
+    expect(all.catalogTotal).toBe(3);
+    const found = await service.list({ page: 1, search: 'camisa' });
+    expect(found.results.map((r) => [r.id, r.position])).toEqual([
+      [c.id, 1],
+      [a.id, 2],
+    ]);
+    expect(found.pagination.total).toBe(2);
+    expect(found.catalogTotal).toBe(3);
+    expect((await service.list({ page: 1, search: 'calças' })).results.map((r) => r.position)).toEqual([3]);
+  });
+
+  describe('move', () => {
+    const four = async () => {
+      const ctx = makeStrapi();
+      const ids = [
+        (await ctx.service.create(input('A', [variant('A1')]))).id,
+        (await ctx.service.create(input('B', [variant('B1')]))).id,
+        (await ctx.service.create(input('C', [variant('C1')]))).id,
+        (await ctx.service.create(input('D', [variant('D1')]))).id,
+      ];
+      const order = async () => (await ctx.service.list({ page: 1 })).results.map((r) => r.id);
+      return { ...ctx, ids, order };
+    };
+
+    it('moves to the top, in one transaction', async () => {
+      const { service, ids: [a, b, c, d], order, transaction, tables } = await four();
+      const before = transaction.mock.calls.length;
+      expect(await service.move(c, 1)).toEqual({ position: 1 });
+      expect(transaction.mock.calls.length).toBe(before + 1);
+      expect(await order()).toEqual([c, a, b, d]);
+      expect([c, a, b, d].map((id) => position(tables, id))).toEqual([0, 1, 2, 3]);
+    });
+
+    it('moves to the bottom and to the middle', async () => {
+      const { service, ids: [a, b, c, d], order } = await four();
+      expect(await service.move(a, 4)).toEqual({ position: 4 });
+      expect(await order()).toEqual([b, c, d, a]);
+      expect(await service.move(d, 2)).toEqual({ position: 2 });
+      expect(await order()).toEqual([b, d, c, a]);
+    });
+
+    it('clamps a place past the end to the last one', async () => {
+      const { service, ids: [a, b, c, d], order } = await four();
+      expect(await service.move(b, 99)).toEqual({ position: 4 });
+      expect(await order()).toEqual([a, c, d, b]);
+    });
+
+    it('rewrites only the products whose place changes', async () => {
+      const { service, ids: [a, b, c, d], tables } = await four();
+      const before = new Map(tables[UIDS.product].map((p: any) => [p.id, p.position]));
+      await service.move(c, 2);
+      const changed = tables[UIDS.product].filter((p: any) => before.get(p.id) !== p.position).map((p: any) => p.id);
+      expect(changed.sort()).toEqual([b, c].sort());
+      expect([position(tables, a), position(tables, d)]).toEqual([0, 3]);
+    });
+
+    it.each([0, -1, 1.5, '2', null, undefined])('refuses the place %s as invalid and changes nothing', async (bad) => {
+      const { service, ids, tables } = await four();
+      const err: any = await service.move(ids[2], bad).catch((e) => e);
+      expect(err).toBeInstanceOf(EcommerceValidationError);
+      expect(err.errors).toEqual([{ path: 'position', code: 'invalid' }]);
+      expect(ids.map((id) => position(tables, id))).toEqual([0, 1, 2, 3]);
+    });
+
+    it('is a not-found error for an unknown product', async () => {
+      const { service } = await four();
+      await expect(service.move(404, 1)).rejects.toBeInstanceOf(EcommerceNotFoundError);
+    });
+
+    it('gives every product a position in a never-ordered store', async () => {
+      const { service, ids: [a, b, c, d], tables, order } = await four();
+      for (const p of tables[UIDS.product]) p.position = null;
+      await service.move(d, 2);
+      expect(await order()).toEqual([a, d, b, c]);
+      expect([a, d, b, c].map((id) => position(tables, id))).toEqual([0, 1, 2, 3]);
+      const e = await service.create(input('E', [variant('E1')]));
+      expect(position(tables, e.id)).toBe(4);
+    });
   });
 });

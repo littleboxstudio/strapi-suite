@@ -1,0 +1,79 @@
+{
+  "kind": "collectionType",
+  "collectionName": "ltb_st_module_ecommerce_ctt_pickup_points",
+  "info": {
+    "singularName": "ltb-st-module-ecommerce-ctt-pickup-point",
+    "pluralName": "ltb-st-module-ecommerce-ctt-pickup-points",
+    "displayName": "Littlebox Strapi Suite - E-commerce CTT Pickup Point",
+    "description": "Daily copy of the CTT Expresso delivery points (ObterTodosPontosEntrega). Replaced as a whole by each sync."
+  },
+  "options": {
+    "draftAndPublish": false,
+    "comment": ""
+  },
+  "attributes": {
+    "pupId": {
+      "type": "string",
+      "required": true,
+      "unique": true
+    },
+    "type": {
+      "type": "string",
+      "required": true
+    },
+    "name": {
+      "type": "string"
+    },
+    "street": {
+      "type": "string"
+    },
+    "postalCode": {
+      "type": "string",
+      "required": true
+    },
+    "city": {
+      "type": "string"
+    },
+    "latitude": {
+      "type": "decimal"
+    },
+    "longitude": {
+      "type": "decimal"
+    },
+    "openingHours": {
+      "type": "json"
+    },
+    "vacations": {
+      "type": "json"
+    },
+    "syncedAt": {
+      "type": "datetime"
+    }
+  },
+  "pluginOptions": {
+    "content-manager": {
+      "visible": false
+    },
+    "content-type-builder": {
+      "visible": false
+    },
+    "i18n": {
+      "localized": false
+    }
+  },
+  "indexes": [
+    {
+      "name": "ecommerce_ctt_pickup_point_pup_id",
+      "columns": [
+        "pup_id"
+      ],
+      "type": "unique"
+    },
+    {
+      "name": "ecommerce_ctt_pickup_point_postal_code",
+      "columns": [
+        "postal_code"
+      ]
+    }
+  ]
+}

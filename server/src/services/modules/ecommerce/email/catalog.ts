@@ -11,6 +11,7 @@ export const EMAIL_TEMPLATE_TYPES = [
   'PARTIAL_SHIPMENT',
   'FULL_SHIPMENT',
   'TRACKING_UPDATED',
+  'DELIVERY_STATUS_UPDATED',
   'READY_FOR_PICKUP',
   'DELIVERY_CONFIRMATION',
   'CANCELLATION',
@@ -150,6 +151,11 @@ const SPECIFIC: Record<EmailTemplateType, VariableDef[]> = {
     ),
   ],
   TRACKING_UPDATED: SHIPMENT,
+  DELIVERY_STATUS_UPDATED: [
+    ...SHIPMENT,
+    value('delivery.statusTitle', 'Delivery state title (e.g. "Out for delivery")'),
+    value('delivery.statusDescription', 'Delivery state description, with the reason when there is one'),
+  ],
   READY_FOR_PICKUP: [
     SHIPMENT[0],
     value('shipment.isPartial', 'Whether only part of the order is ready (the rest ships separately)'),
@@ -289,6 +295,8 @@ const SAMPLE_VALUES: Record<string, unknown> = {
     },
   ],
   'delivery.date': '15/11/2026',
+  'delivery.statusTitle': 'Out for delivery',
+  'delivery.statusDescription': 'Your shipment is out for delivery and should arrive today.',
   'refund.amount': '9,90 €',
   'refund.method': 'Card',
   'refund.reference': 'RF-2001',

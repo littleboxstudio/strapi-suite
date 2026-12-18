@@ -142,6 +142,11 @@ of 200 within one request is acceptable. Bulk product actions take at most 100 p
 - **Price low → high / high → low**: lowest / highest active-variant price (as the storefront list).
 - **Newest / Oldest**: product id descending / ascending (ids follow creation, as the existing `newest`).
 - Category pages offer the same sorts except Manual (default: newest).
+- **Catalog order** (storefront `sort=manual`, added later): the global product order set in the
+  admin product list (drag and drop within a page, or *Move to position* — `PUT
+  /admin/ecommerce/products/:id/position`), `product.position` ascending, products without a
+  position last, ties by id ascending. It is not a collection sort (`sortOrder` does not include it)
+  and it ignores the collection's own order. The admin product list uses it too.
 
 ## Admin
 

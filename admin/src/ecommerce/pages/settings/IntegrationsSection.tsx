@@ -12,11 +12,13 @@ import { ActiveToggleButton } from '../../components/settings/ActiveToggleButton
 import { IntegrationConfigModal } from '../../components/settings/IntegrationConfigModal';
 import { ManualMethodsTable } from '../../components/settings/ManualMethodsTable';
 import { DpdServicesSection } from '../../components/settings/DpdServicesSection';
+import { CttServicesSection } from '../../components/settings/CttServicesSection';
 import { StorePickupSection } from '../../components/settings/StorePickupSection';
 import StripeWebhookModal from '../../components/settings/StripeWebhookModal';
 import { extractFieldErrors } from '../../utils/productForm';
 import { extractErrorCode } from '../../utils/settingsForm';
 import { integrationErrorMap } from '../../utils/integrationForm';
+import { CTT_EXPRESSO_ID, cttModuleIssueMessageId } from '../../utils/cttServicesForm';
 import type { IntegrationView, ProviderCategory } from '../../settingsTypes';
 
 type Props = {
@@ -99,8 +101,9 @@ const IntegrationsSection = ({ category, readOnly, markets }: Props) => {
     } catch (err) {
       const fieldErrors = extractFieldErrors(err);
       const code = extractErrorCode(err);
-      // DPD Portugal: no active service (fixed in its services table, not in Configure).
-      // Store pickup: no market with a rate table and a store (fixed in its own Configure).
+      // DPD Portugal, CTT Expresso: no active service (fixed in the services table, not in
+      // Configure). Store pickup: no market with a rate table and a store (fixed in its own
+      // Configure).
       const isModuleIssue = (e: { path: string; code: string }) =>
         e.path === 'services' || e.code === 'NO_COUNTRY_WITH_STORES';
       const noService = fieldErrors?.find(isModuleIssue);
@@ -108,7 +111,7 @@ const IntegrationsSection = ({ category, readOnly, markets }: Props) => {
       if (noService && configErrors.length === 0) {
         toggleNotification({
           type: 'warning',
-          message: t(`ecommerce.settings.errors.${noService.code}`),
+          message: t(cttModuleIssueMessageId(integration.id, noService.code)),
         });
       } else if (fieldErrors) {
         toggleNotification({
@@ -215,6 +218,23 @@ const IntegrationsSection = ({ category, readOnly, markets }: Props) => {
               readOnly={readOnly}
               markets={markets ?? NO_MARKETS}
               integrationActive={integration.active}
+              onIntegrationActiveChange={(active) =>
+                setIntegrations(
+                  (list) =>
+                    list?.map((i) => (i.id === integration.id ? { ...i, active } : i)) ?? list
+                )
+              }
+            />
+          )}
+          {integration.id === CTT_EXPRESSO_ID && (
+            <CttServicesSection
+              readOnly={readOnly}
+              markets={markets ?? NO_MARKETS}
+              integrationActive={integration.active}
+              baseUrl={
+                integration.config.baseUrl ??
+                integration.fields.find((f) => f.key === 'baseUrl')?.default
+              }
               onIntegrationActiveChange={(active) =>
                 setIntegrations(
                   (list) =>

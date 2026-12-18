@@ -108,9 +108,24 @@ describe('moloni testConnection', () => {
 });
 
 describe('ctt-expresso testConnection', () => {
-  it('is NOT_IMPLEMENTED', async () => {
-    expect(await run('ctt-expresso', {}, {})).toEqual({ ok: false, code: 'NOT_IMPLEMENTED' });
+  // The answers (Erros, SOAP fault, transport) are covered in cttPickupPoints.test.ts.
+  it('without the base URL and AuthenticationID: MISSING_FIELDS, no request', async () => {
+    const f = stubFetch(async () => res(200));
+    expect(await run('ctt-expresso', {}, {})).toMatchObject({ ok: false, code: 'MISSING_FIELDS' });
+    expect(f).not.toHaveBeenCalled();
   });
+
+  it.each(['http://cttexpressows.qa.ctt.pt/CTTEWSPoolHTTPS/', 'https://u:p@ctt.test/'])(
+    'an unsafe base URL (%s): not ok, the credentials are never sent',
+    async (baseUrl) => {
+      const f = stubFetch(async () => res(200));
+      const out = await run('ctt-expresso', { baseUrl }, { authenticationId: 'AUTH_SECRET' });
+      expect(out).toMatchObject({ ok: false, code: 'MISSING_FIELDS' });
+      expect(out.message).toContain('baseUrl');
+      expect(out.message).not.toContain('AUTH_SECRET');
+      expect(f).not.toHaveBeenCalled();
+    }
+  );
 });
 
 describe('timeouts', () => {
@@ -154,6 +169,21 @@ describe('timeouts', () => {
     expect((await run('moloni', { clientId: 'c', username: 'u' }, { clientSecret: 's', password: 'p' })).code).toBe('UNREACHABLE');
     stubFetch(async () => ({ status: 400, ok: false, json: async () => { throw new SyntaxError('x'); } }) as any);
     expect((await run('moloni', { clientId: 'c', username: 'u' }, { clientSecret: 's', password: 'p' })).code).toBe('INVALID_CREDENTIALS');
+  });
+
+  it('ctt-expresso: a stall aborts after 10s -> UNREACHABLE', async () => {
+    vi.useFakeTimers();
+    let signal: AbortSignal | undefined;
+    stubFetch((_url: string, init: RequestInit) => {
+      signal = init.signal as AbortSignal;
+      return onAbort(signal);
+    });
+    const p = run('ctt-expresso', { baseUrl: 'https://ctt.test/' }, { authenticationId: 'AUTH_SECRET' });
+    await vi.advanceTimersByTimeAsync(10000);
+    const r = await p;
+    expect(signal!.aborted).toBe(true);
+    expect(r.code).toBe('UNREACHABLE');
+    expect(JSON.stringify(r)).not.toContain('AUTH_SECRET');
   });
 
   it('secrets are not trimmed', async () => {

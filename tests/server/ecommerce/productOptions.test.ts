@@ -327,6 +327,24 @@ describe('duplicating a product', () => {
     expect((await service.get(second.id)).variants.map((v) => v.sku)).toEqual(['TEE-COPY-2']);
   });
 
+  it('puts the copy at the end of the catalog order', async () => {
+    const { service, tables } = makeStrapi();
+    const one = { active: true, translations: { en: { name: 'Tee', description: '<p>x</p>' } }, options: [] };
+    const { id } = await service.create({ ...one, variants: [variant('TEE', [])] });
+    await service.create({ ...one, variants: [variant('MUG', [])] });
+    const copy = await service.duplicate(id);
+    expect(tables[UIDS.product].find((p: any) => p.id === copy.id).position).toBe(2);
+  });
+
+  it('leaves the copy without a position when products without one exist (it sorts last by id)', async () => {
+    const { service, tables } = makeStrapi();
+    const one = { active: true, translations: { en: { name: 'Tee', description: '<p>x</p>' } }, options: [] };
+    const { id } = await service.create({ ...one, variants: [variant('TEE', [])] });
+    for (const p of tables[UIDS.product]) p.position = null;
+    const copy = await service.duplicate(id);
+    expect(tables[UIDS.product].find((p: any) => p.id === copy.id).position).toBeNull();
+  });
+
   it('a missing product is not found', async () => {
     const { service } = makeStrapi();
     await expect(service.duplicate(999)).rejects.toThrow('Product not found');

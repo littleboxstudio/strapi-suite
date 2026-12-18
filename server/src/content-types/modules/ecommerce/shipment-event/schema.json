@@ -29,7 +29,8 @@
         "TRACKING",
         "DELIVERED",
         "TRACKING_UPDATED",
-        "CANCELLED"
+        "CANCELLED",
+        "STATE_CHANGED"
       ]
     },
     "code": {
@@ -37,6 +38,15 @@
     },
     "description": {
       "type": "text"
+    },
+    "reasonCode": {
+      "type": "string"
+    },
+    "situationCode": {
+      "type": "string"
+    },
+    "location": {
+      "type": "string"
     },
     "occurredAt": {
       "type": "datetime"

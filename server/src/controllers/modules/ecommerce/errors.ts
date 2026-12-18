@@ -105,11 +105,13 @@ export const handleDomainError = (
       labels.withCode && code ? { code, errors: err.errors } : { errors: err.errors }
     );
   }
-  if (
-    err instanceof EcommercePaymentError ||
-    err instanceof EcommerceCarrierError ||
-    err instanceof EcommerceBillingError
-  ) {
+  if (err instanceof EcommerceCarrierError) {
+    // `details`: what the admin needs to fix it (CTT's error messages, the products without
+    // customs data). Never credentials or XML.
+    const details = Array.isArray(err.details) && err.details.length ? { details: err.details } : {};
+    return ctx.badRequest(err.message, { code: err.code, ...details });
+  }
+  if (err instanceof EcommercePaymentError || err instanceof EcommerceBillingError) {
     return ctx.badRequest(err.message, { code: err.code });
   }
   if (err instanceof EcommerceNotFoundError) {

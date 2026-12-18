@@ -1,4 +1,4 @@
-import { ReactNode, useState } from 'react';
+import { ReactNode, useEffect, useState } from 'react';
 import { useIntl } from 'react-intl';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import styled from 'styled-components';
@@ -23,6 +23,7 @@ import { usePromotionPermissions } from './hooks/usePromotionPermissions';
 import { PROMOTIONS_READ_ACTION, filterMenu } from './utils/rbac';
 import PixelAlignedDialogs from './components/PixelAlignedDialogs';
 import { StoreCurrencyProvider } from './hooks/useCurrency';
+import FetchCttStatus from './usecases/ctt/fetchCttStatus';
 
 /** Text-only side menu. */
 const MENU = [
@@ -32,6 +33,8 @@ const MENU = [
   { key: 'tags' },
   { key: 'orders' },
   { key: 'customers' },
+  /** "Expedição CTT": only while the CTT Expresso integration is active (and the user can manage orders). */
+  { key: 'ctt' },
   { key: 'promotions' },
   { key: 'settings' },
 ] as const;
@@ -158,7 +161,24 @@ const EcommerceLayout = ({ children }: { children: ReactNode }) => {
   const active = settings.provide(module).active;
   const section = activeSection(pathname);
   const { canRead: canReadPromotions } = usePromotionPermissions();
-  const menu = filterMenu(MENU, canReadPromotions ? [PROMOTIONS_READ_ACTION] : []);
+  const [cttActive, setCttActive] = useState(false);
+  // The CTT module page is offered only while its integration is active; a refusal (no
+  // orders.manage permission, module off) hides it. Asked again on each menu section change, so
+  // turning the integration on or off in Settings shows up without a reload.
+  useEffect(() => {
+    if (!active) return undefined;
+    let alive = true;
+    new FetchCttStatus()
+      .execute()
+      .then((status) => alive && setCttActive(!!status?.active))
+      .catch(() => alive && setCttActive(false));
+    return () => {
+      alive = false;
+    };
+  }, [active, section]);
+  const menu = filterMenu(MENU, canReadPromotions ? [PROMOTIONS_READ_ACTION] : []).filter(
+    (item) => item.key !== 'ctt' || cttActive
+  );
   const basePath = `/plugins/${config.pluginId}/ecommerce`;
 
   async function toggleState(value: boolean) {

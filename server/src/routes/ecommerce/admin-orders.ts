@@ -42,6 +42,7 @@ export default [
   route('POST', '/applicable-promotions', 'applicablePromotions', manage),
   route('GET', '/variant-search', 'variantSearch', manage),
   route('GET', '/pickup-points', 'pickupPoints', manage),
+  route('GET', '/ctt/pickup-points', 'cttPickupPoints', manage),
   route('GET', '/:id', 'get', read),
   route('POST', '/:id/payments', 'addPayment', manage),
   route('POST', '/:id/payment-instructions', 'sendPaymentInstructions', pay),

@@ -84,10 +84,30 @@ export class EcommerceCarrierError extends Error {
       | 'DPD_BLOCKED'
       | 'DPD_SHIPMENT_FAILED'
       | 'PICKUP_SEARCH_FAILED'
-      | 'PICKUP_POINT_REQUIRED',
+      | 'PICKUP_POINT_REQUIRED'
+      /** CTT Expresso: no answer, HTTP ≠ 200, or `Status=Failure` (CTT's messages in `details`). */
+      | 'CTT_REQUEST_FAILED'
+      /** CTT point service without the point's address, postal code and city. */
+      | 'PICKUP_POINT_INVALID'
+      /** A Portuguese address whose postal code is not NNNN-NNN. */
+      | 'INVALID_POSTAL_CODE'
+      /** Extra-EU shipment with a product without HS code or origin (`details`: `{ productId, name }[]`). */
+      | 'CUSTOMS_DATA_MISSING'
+      /** A CTT shipment already handed over (closed / picked up) cannot be cancelled. */
+      | 'CTT_SHIPMENT_CLOSED'
+      /** A CTT pickup with a multi-parcel shipment (`details`: `{ shipmentId, objectCode, lastObjectCode }[]`). */
+      | 'CTT_MULTI_PARCEL_PICKUP'
+      /** The CTT points copy could not be refreshed (no answer, `Erros`, or 0 points): the old copy stays. */
+      | 'CTT_POINTS_SYNC_FAILED'
+      /** There is no CTT points copy to search (never synced). */
+      | 'PICKUP_POINTS_UNAVAILABLE'
+      /** The validation generator refuses a base URL that is not the sandbox (`*.qa.ctt.pt`). */
+      | 'CTT_SANDBOX_ONLY',
     message: string = code,
     /** True when the carrier may have processed the request (the outcome is unknown). */
-    public uncertain: boolean = false
+    public uncertain: boolean = false,
+    /** Carrier messages for the admin (e.g. CTT's `ErrorsList[].Message`). Never logged. */
+    public details?: unknown[]
   ) {
     super(message);
   }

@@ -16,6 +16,7 @@ import EcommerceRefundController from './modules/ecommerce/refunds';
 import EcommerceStoreCreditController from './modules/ecommerce/storeCredits';
 import EcommerceNotificationController from './modules/ecommerce/notifications';
 import EcommerceShipmentController from './modules/ecommerce/shipments';
+import EcommerceCttHandoverController from './modules/ecommerce/cttHandovers';
 import EcommerceReturnController from './modules/ecommerce/returns';
 import EcommerceInvoiceController from './modules/ecommerce/invoices';
 import EcommercePromotionController from './modules/ecommerce/promotions';
@@ -46,6 +47,7 @@ export default {
   EcommerceStoreCreditController,
   EcommerceNotificationController,
   EcommerceShipmentController,
+  EcommerceCttHandoverController,
   EcommerceReturnController,
   EcommerceInvoiceController,
   EcommercePromotionController,

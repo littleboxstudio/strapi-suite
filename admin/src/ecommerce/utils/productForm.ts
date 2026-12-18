@@ -52,6 +52,19 @@ export type ProductForm = {
   options: FormOption[];
   variants: FormVariant[];
   organization: ProductOrganization;
+  /** Customs data as typed (spec 10). Absent on a new product until the admin types some. */
+  customs?: ProductCustoms;
+};
+
+export type ProductCustoms = { hsCode: string; originCountry: string };
+
+/** The HS code as the server stores it: digits only (spaces and dots dropped). */
+export const normalizeHsCode = (value: string): string => value.replace(/[\s.]/g, '');
+
+/** 6 to 10 digits once normalized, or empty. */
+export const isValidHsCode = (value: string): boolean => {
+  const code = normalizeHsCode(value);
+  return code === '' || /^\d{6,10}$/.test(code);
 };
 
 /** Field errors indexed by path (e.g. `variants.1.sku`). */
@@ -173,6 +186,7 @@ export function productFormFromDetail(detail: ProductDetail, localeCodes: string
     options,
     variants,
     organization: organizationFromDetail(detail),
+    customs: { hsCode: detail.hsCode ?? '', originCountry: detail.originCountry ?? '' },
   };
 }
 
@@ -192,6 +206,12 @@ function organizationInput(org: ProductOrganization): Partial<ProductInput> {
 export function buildProductInput(form: ProductForm): ProductInput {
   return {
     ...organizationInput(form.organization),
+    ...(form.customs
+      ? {
+          hsCode: normalizeHsCode(form.customs.hsCode) || null,
+          originCountry: form.customs.originCountry.trim().toUpperCase() || null,
+        }
+      : {}),
     active: form.active,
     translations: Object.fromEntries(
       Object.entries(form.translations).map(([code, t]) => [
@@ -243,6 +263,7 @@ export function validateProductForm(form: ProductForm, defaultLocale: string): F
     errors.push({ path: 'variants', code: 'min_variants' });
   }
   errors.push(...validateFormOptions(form, defaultLocale));
+  if (form.customs && !isValidHsCode(form.customs.hsCode)) errors.push({ path: 'hsCode', code: 'invalid' });
   return errors;
 }
 

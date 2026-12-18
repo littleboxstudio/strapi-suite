@@ -654,6 +654,10 @@ export const API_ERROR_CODES = [
   'CARRIER_RETRY_UNSAFE',
   'PICKUP_ADDRESS_LOCKED',
   'NOTHING_TO_CREDIT',
+  // CTT Expresso (plan 14)
+  'CTT_REQUEST_FAILED',
+  'CTT_SHIPMENT_CLOSED',
+  'CUSTOMS_DATA_MISSING',
   // Refunds of invoiced value (plan 15)
   'REFUND_NOT_REMOVABLE',
   'REFUND_HAS_CREDIT_NOTE',
@@ -694,6 +698,7 @@ const CARRIER_DETAIL_CODES = [
   'DPD_BLOCKED',
   'DPD_SHIPMENT_FAILED',
   'PICKUP_SEARCH_FAILED',
+  'CTT_REQUEST_FAILED',
 ];
 
 /**
@@ -706,6 +711,19 @@ export function apiErrorDetail(err: unknown): string | null {
   const code = error?.details?.code;
   const message = typeof error?.message === 'string' ? error.message.trim() : '';
   if (typeof code !== 'string') return null;
+  const details: unknown[] = Array.isArray(error?.details?.details) ? error.details.details : [];
+  // The products without HS code or country of origin, by name.
+  if (code === 'CUSTOMS_DATA_MISSING') {
+    const names = details
+      .map((d) => (typeof (d as any)?.name === 'string' ? (d as any).name.trim() : ''))
+      .filter(Boolean);
+    return names.length ? names.join(', ') : null;
+  }
+  // CTT's own error messages (its ErrorsList), when it sent some.
+  if (code === 'CTT_REQUEST_FAILED') {
+    const messages = details.filter((d): d is string => typeof d === 'string' && d.trim() !== '').map((d) => d.trim());
+    if (messages.length) return messages.join('; ');
+  }
   if (!code.startsWith('BILLING_') && !CARRIER_DETAIL_CODES.includes(code)) return null;
   return message && message !== code ? message : null;
 }

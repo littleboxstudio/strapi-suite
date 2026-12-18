@@ -17,10 +17,20 @@ import {
   validateShipmentRequest,
 } from './domain/fulfillment';
 import { orderWeightGrams } from './domain/shippingRates';
+import {
+  deliveryStateKey,
+  isDeliveryState,
+  latestDeliveryState,
+  notifiesDeliveryState,
+  type DeliveryState,
+} from './domain/deliveryStates';
 import { shippingDestination, type ShippingCountry, type ShippingDestination } from './domain/shippingCountries';
 import type {
   CarrierAdapter,
+  CarrierCallOptions,
+  CarrierDocumentStore,
   CarrierTrackingEvent,
+  CarrierShipmentItem,
   CarrierShipmentRequest,
   CarrierShipmentResult,
 } from './providers/carriers/types';
@@ -28,6 +38,14 @@ import type { ProviderRuntime } from './providers/registry';
 import type { OrderHistoryEntry } from './orderHistory';
 import type { LoadedShipment, OrderState } from './orders';
 import type { ManualMethod } from './settings';
+import {
+  CTT_EXPRESSO_ID,
+  CTT_SERVICE_IDS,
+  isCttPointService,
+  isCttServiceId,
+  readCttServices,
+  type CttServiceId,
+} from './domain/cttServices';
 import { DPD_SERVICE_IDS, readDpdServices, type DpdServiceId } from './domain/dpdServices';
 import { hasLinePoints, readShippingLines, withoutLinePoints } from './domain/shippingLines';
 import {
@@ -36,6 +54,7 @@ import {
   customerDestinationOf,
   deliveryChangeEntry,
   isDpdPickup,
+  isCttPoint,
   isStorePickup,
   nextPickupPoint,
   readPickupPoint,
@@ -147,6 +166,9 @@ export type ShipmentView = {
   labelAvailable: boolean;
   deliveryStatus: string | null;
   deliverySource: string | null;
+  /** The latest normalised carrier state (spec 8.2; `DeliveryState`), null until the carrier reports one. */
+  deliveryState: DeliveryState | null;
+  deliveryStateAt: string | null;
   shippedAt: string | null;
   deliveredAt: string | null;
   cancelledAt: string | null;
@@ -165,7 +187,11 @@ export type ShipmentView = {
   pickupPoint?: PickupStore;
   events: {
     type: string;
+    /** The carrier's event code (TRACKING), or the state (STATE_CHANGED). */
+    code: string | null;
     description: string | null;
+    /** Where the carrier event happened (a carrier site), when it says. */
+    location: string | null;
     occurredAt: string | null;
     source: string | null;
   }[];
@@ -182,6 +208,15 @@ export type CarrierSupport = {
 
 /** A cancelled shipment; `carrierCancelled` only for one the carrier held (false: cancel it there too). */
 export type CancelledShipmentView = ShipmentView & { carrierCancelled?: boolean };
+
+/** A carrier time shown for `row`: never in the future, never before the shipment (as stored events). */
+const clampToShipment = (row: any, iso: string, nowMs: number): string => {
+  let ms = Math.min(new Date(iso).getTime(), nowMs);
+  if (Number.isNaN(ms)) return iso;
+  const shippedMs = new Date(row.shippedAt ?? row.createdAt).getTime();
+  if (!Number.isNaN(shippedMs)) ms = Math.max(ms, shippedMs);
+  return new Date(ms).toISOString();
+};
 
 /** The capabilities of `adapter`; an unknown adapter keeps the default (everything attempted). */
 export const carrierSupportOf = (adapter: CarrierAdapter | null | undefined): CarrierSupport =>
@@ -213,6 +248,8 @@ const num = (v: unknown): number => {
   const n = Number(v);
   return Number.isFinite(n) ? n : 0;
 };
+const isRecord = (v: unknown): v is Record<string, unknown> =>
+  typeof v === 'object' && v !== null && !Array.isArray(v);
 const idOf = (v: any): number | null => (v && typeof v === 'object' ? (v.id ?? null) : (v ?? null));
 
 const isHttpUrl = (v: string): boolean => {
@@ -427,6 +464,39 @@ const EcommerceShipmentService = ({ strapi }: { strapi: Core.Strapi }) => {
   const isDpdService = (id: unknown): id is DpdServiceId =>
     (DPD_SERVICE_IDS as readonly unknown[]).includes(id);
   const events = (): { collector(): Collector } => service('EcommerceEventBus');
+  /** CTT Expresso module services: its private documents and its handovers (Rulings 6, 8). */
+  const cttDocuments = (): {
+    save(input: { kind: 'GUIDE' | 'CERTIFICATE'; filename: string; base64: string; shipmentId?: number | null }): Promise<number>;
+    read(
+      id: number,
+      scope?: { kind?: 'GUIDE' | 'CERTIFICATE'; shipmentId?: number }
+    ): Promise<{ filename: string; content: Buffer } | null>;
+  } => service('EcommerceCttDocumentService');
+  const cttHandovers = (): { isHandedOver(shipmentId: number): Promise<boolean> } =>
+    service('EcommerceCttHandoverService');
+  /**
+   * The carrier call options of a shipment: CTT keeps its guides in the module's private document
+   * table, bound to the shipment. Other carriers get the timeout only.
+   */
+  // The guide is saved during `createShipment`, outside the transactions. If transaction 2 then
+  // aborts (ORDER_CHANGED, SHIPMENT_STATE_CHANGED), the document stays stored with its `shipment`
+  // id but no `labelRef` points at it: unlinked, never served (reads are scoped to the shipment).
+  const callOptions = (providerId: string, shipmentId: number, timeoutMs: number): CarrierCallOptions => {
+    if (providerId !== CTT_EXPRESSO_ID) return { timeoutMs };
+    const documents: CarrierDocumentStore = {
+      save: async (doc) => {
+        try {
+          return await cttDocuments().save({ ...doc, shipmentId });
+        } catch (err) {
+          strapi.log?.warn?.(`[ecommerce] CTT guide of shipment ${shipmentId} not stored: ${err instanceof Error ? err.name : typeof err}`);
+          throw err;
+        }
+      },
+      // Only this shipment's guide: a labelRef can never reach another shipment's or a certificate.
+      read: (id) => cttDocuments().read(id, { kind: 'GUIDE', shipmentId }),
+    };
+    return { timeoutMs, documents };
+  };
 
   // ---------------------------------------------------------------------------
   // The order's point (DPD Pickup or Store pickup)
@@ -449,6 +519,16 @@ const EcommerceShipmentService = ({ strapi }: { strapi: Core.Strapi }) => {
     const point = nextPickupPoint(order);
     const m = methodOf(order);
     return point && clean(point.id) && isDpdPickup(m.providerId, m.serviceId) ? point : null;
+  };
+  /**
+   * The CTT point the order's next shipment goes to (the order's method is a CTT point service), or
+   * null: a CTT point of its current line or of the order (`nextPickupPoint` matches the kind, so a
+   * stale DPD point or a store is never sent to CTT).
+   */
+  const cttPointOf = (order: any): OrderPickupPoint | null => {
+    const point = nextPickupPoint(order);
+    const m = methodOf(order);
+    return point && clean(point.id) && isCttPoint(m.providerId, m.serviceId) ? point : null;
   };
   /** The store the order's next shipment goes to (the order is Store pickup), or null. */
   const storePointOf = (order: any): OrderPickupPoint | null => {
@@ -516,6 +596,8 @@ const EcommerceShipmentService = ({ strapi }: { strapi: Core.Strapi }) => {
       labelAvailable: !!r.labelAvailable,
       deliveryStatus: r.deliveryStatus ?? null,
       deliverySource: r.deliverySource ?? null,
+      deliveryState: isDeliveryState(r.deliveryState) ? r.deliveryState : null,
+      deliveryStateAt: r.deliveryStateAt ? clampToShipment(r, r.deliveryStateAt, now) : null,
       shippedAt: r.shippedAt ?? null,
       deliveredAt: r.deliveredAt ?? null,
       cancelledAt: r.cancelledAt ?? null,
@@ -526,14 +608,17 @@ const EcommerceShipmentService = ({ strapi }: { strapi: Core.Strapi }) => {
       ...(r.providerId === STORE_PICKUP_ID && storeOf(r.metadata?.store)
         ? { store: storeOf(r.metadata.store)! }
         : {}),
-      ...(isDpdPickup(r.providerId, r.serviceId) && storeOf(r.metadata?.pickupPoint)
+      ...((isDpdPickup(r.providerId, r.serviceId) || isCttPoint(r.providerId, r.serviceId)) &&
+      storeOf(r.metadata?.pickupPoint)
         ? { pickupPoint: storeOf(r.metadata.pickupPoint)! }
         : {}),
       events: eventRows
         .filter((e) => idOf(e.shipment) === r.id)
         .map((e) => ({
           type: e.type,
+          code: e.code ?? null,
           description: e.description ?? null,
+          location: e.location ?? null,
           occurredAt: e.occurredAt ?? null,
           source: e.source ?? null,
         })),
@@ -655,6 +740,13 @@ const EcommerceShipmentService = ({ strapi }: { strapi: Core.Strapi }) => {
       where: { id: { $in: items.map((i) => i.orderLineId) } },
     });
     const variantOf = new Map(lines.map((l) => [l.id, Number(l.variantId)]));
+    const lineById = new Map(lines.map((l) => [l.id, l]));
+    // Customs data (spec 10) comes from the products of the shipped lines.
+    const productIds = [...new Set(lines.map((l) => Number(l.productId)).filter((id) => Number.isInteger(id) && id > 0))];
+    const products: any[] = productIds.length
+      ? await strapi.db.query(uids().product).findMany({ where: { id: { $in: productIds } } })
+      : [];
+    const productById = new Map(products.map((p) => [p.id, p]));
     const variantIds = [...new Set(lines.map((l) => Number(l.variantId)))];
     const variants: any[] = variantIds.length
       ? await strapi.db.query(uids().variant).findMany({ where: { id: { $in: variantIds } } })
@@ -662,9 +754,12 @@ const EcommerceShipmentService = ({ strapi }: { strapi: Core.Strapi }) => {
     const variantById = new Map(variants.map((v) => [v.id, v]));
     const customer = (order.customerSnapshot ?? {}) as Record<string, unknown>;
     const name = `${clean(customer.firstName)} ${clean(customer.lastName)}`.trim();
-    const requestItems = items.map((i) => {
+    const requestItems = items.map((i): CarrierShipmentItem => {
       const variantId = variantOf.get(i.orderLineId) ?? 0;
       const v = variantById.get(variantId);
+      const line = lineById.get(i.orderLineId);
+      const productId = Number(line?.productId);
+      const product = productById.get(productId);
       return {
         variantId,
         quantity: i.quantity,
@@ -672,18 +767,29 @@ const EcommerceShipmentService = ({ strapi }: { strapi: Core.Strapi }) => {
         width: num(v?.width),
         height: num(v?.height),
         depth: num(v?.depth),
+        ...(Number.isInteger(productId) && productId > 0 ? { productId } : {}),
+        name: clean(line?.name),
+        unitPrice: Math.max(0, num(line?.unitPrice) - num(line?.unitDiscount)),
+        customs: { hsCode: clean(product?.hsCode) || null, originCountry: clean(product?.originCountry) || null },
       };
     });
     // Only a pickup shipment goes to a point: the one recorded on it when created, else the
     // order's next one. Another shipment goes to the customer's own address.
-    const toPoint = isDpdPickup(shipment.providerId, shipment.serviceId);
+    const isCtt = isCttPoint(shipment.providerId, shipment.serviceId);
+    const toPoint = isDpdPickup(shipment.providerId, shipment.serviceId) || isCtt;
     // A shipment made before points were recorded on it goes to the order's own point.
     const recorded = toPoint ? storeOf(shipment.metadata?.pickupPoint) : null;
-    const point = toPoint ? (recorded ?? readPickupPoint(order)) : null;
+    // A point of the shipment's own kind only: a CTT shipment never takes a stale DPD point, and
+    // a DPD shipment never takes a CTT point.
+    const orderPoint = readPickupPoint(order);
+    const fallback = orderPoint && (orderPoint.kind === 'CTT') === isCtt ? orderPoint : null;
+    const point = toPoint ? (recorded ?? fallback) : null;
     const pointId = clean(point?.id);
     const own = customerAddressOf(order) ?? order.shippingAddress;
     const destination = toPoint && point ? applyPickupPoint(own, point).shippingAddress : own;
     const parcels = Number(shipment.metadata?.parcels);
+    const created = order.createdAt ? new Date(order.createdAt) : null;
+    const orderDate = created && !Number.isNaN(created.getTime()) ? created.toISOString() : undefined;
     return {
       ourReference: `LB-SHP-${shipment.id}`,
       orderReference: String(order.reference),
@@ -695,10 +801,23 @@ const EcommerceShipmentService = ({ strapi }: { strapi: Core.Strapi }) => {
         ...(clean(customer.phone) ? { phone: clean(customer.phone) } : {}),
       },
       items: requestItems,
-      ...(pointId ? { pickupPoint: { id: pointId, name: clean(point?.name) } } : {}),
+      ...(pointId
+        ? {
+            pickupPoint: {
+              id: pointId,
+              name: clean(point?.name),
+              // CTT sends the point's address as the receiver's (Ruling 5).
+              ...(isCtt
+                ? { address: clean(point?.address), postalCode: clean(point?.postalCode), city: clean(point?.city) }
+                : {}),
+            },
+          }
+        : {}),
       parcels: Number.isInteger(parcels) && parcels >= 1 && parcels <= MAX_PARCELS ? parcels : 1,
       // Variant weights are in kilograms; the shipped units only.
       weightGrams: orderWeightGrams(requestItems),
+      // CTT's extra-EU invoice date; other carriers ignore it.
+      ...(orderDate ? { orderDate } : {}),
     };
   };
 
@@ -717,9 +836,11 @@ const EcommerceShipmentService = ({ strapi }: { strapi: Core.Strapi }) => {
     }
     try {
       const result = await withTimeout(
-        carrier.adapter.createShipment!(request, carrier.runtime, {
-          timeoutMs: CREATE_SHIPMENT_TIMEOUT_MS,
-        }),
+        carrier.adapter.createShipment!(
+          request,
+          carrier.runtime,
+          callOptions(shipment.providerId, shipment.id, CREATE_SHIPMENT_TIMEOUT_MS)
+        ),
         CREATE_SHIPMENT_TIMEOUT_MS + BACKSTOP_GRACE_MS,
         true
       );
@@ -793,9 +914,12 @@ const EcommerceShipmentService = ({ strapi }: { strapi: Core.Strapi }) => {
         const trackingCode = clean(r.trackingCode);
         const trackingUrl = clean(r.trackingUrl);
         const labelRef = clean(r.labelRef);
+        const carrierMetadata = isRecord(r.metadata) ? r.metadata : null;
         const updated = await strapi.db.query(u.shipment).update({
           where: { id: shipmentId },
           data: {
+            // The carrier's own data (CTT: objects and product code, for the close) joins ours.
+            ...(carrierMetadata ? { metadata: { ...(isRecord(current.metadata) ? current.metadata : {}), ...carrierMetadata } } : {}),
             status: 'ACTIVE',
             error: null,
             externalId: returnedId,
@@ -868,8 +992,12 @@ const EcommerceShipmentService = ({ strapi }: { strapi: Core.Strapi }) => {
       input.serviceId !== undefined ? input.serviceId : sameProvider ? originalService : null;
 
     if (providerId === DPD_PORTUGAL_ID && !isDpdService(serviceId)) throw invalid('method.serviceId', 'invalid');
+    if (providerId === CTT_EXPRESSO_ID && !isCttServiceId(serviceId)) throw invalid('method.serviceId', 'invalid');
     // Only a DPD point goes to DPD: a Store pickup order's point is a store.
     if (isDpdPickup(providerId, serviceId) && !dpdPointOf(order))
+      throw invalid('method.serviceId', 'PICKUP_POINT_REQUIRED');
+    // A CTT point service ships to the order's CTT point.
+    if (isCttPoint(providerId, serviceId) && !cttPointOf(order))
       throw invalid('method.serviceId', 'PICKUP_POINT_REQUIRED');
 
     let carrier: { adapter: CarrierAdapter; runtime: ProviderRuntime };
@@ -890,6 +1018,10 @@ const EcommerceShipmentService = ({ strapi }: { strapi: Core.Strapi }) => {
     if (sameProvider && serviceId === originalService) carrierName = clean(original.name);
     if (!carrierName && providerId === DPD_PORTUGAL_ID && isDpdService(serviceId)) {
       const services = readDpdServices(carrier.runtime.config?.services);
+      carrierName = nameIn(services[serviceId].name, undefined, await defaultLocale());
+    }
+    if (!carrierName && providerId === CTT_EXPRESSO_ID && isCttServiceId(serviceId)) {
+      const services = readCttServices(carrier.runtime.config?.services);
       carrierName = nameIn(services[serviceId].name, undefined, await defaultLocale());
     }
     carrierName = (carrierName || definitionName(providerId)).slice(0, MAX_CARRIER_NAME);
@@ -925,6 +1057,16 @@ const EcommerceShipmentService = ({ strapi }: { strapi: Core.Strapi }) => {
       kind: 'CARRIER',
       original: false,
       ...(serviceId === 'PICKUP' ? { requiresPickupPoint: true as const } : {}),
+      parcels: true,
+    });
+
+    const cttEntry = (serviceId: CttServiceId, name: string): ShipMethodView => ({
+      providerId: CTT_EXPRESSO_ID,
+      serviceId,
+      name,
+      kind: 'CARRIER',
+      original: false,
+      ...(isCttPointService(serviceId) ? { requiresPickupPoint: true as const } : {}),
       parcels: true,
     });
 
@@ -974,6 +1116,16 @@ const EcommerceShipmentService = ({ strapi }: { strapi: Core.Strapi }) => {
         }
         continue;
       }
+      if (providerId === CTT_EXPRESSO_ID) {
+        const services = readCttServices((await svc.getRuntime(providerId))?.config?.services);
+        for (const id of CTT_SERVICE_IDS) {
+          // A point service needs the order's point: only offered to an order that already has one.
+          const isOriginal = originalProvider === providerId && originalService === id;
+          if (!services[id].active || (isCttPointService(id) && !isOriginal)) continue;
+          methods.push(cttEntry(id, nameIn(services[id].name, locale, fallback) || definitionName(providerId)));
+        }
+        continue;
+      }
       methods.push({
         providerId,
         serviceId: providerId === originalProvider ? originalService : null,
@@ -984,10 +1136,11 @@ const EcommerceShipmentService = ({ strapi }: { strapi: Core.Strapi }) => {
     }
 
     if (originalProvider) {
-      // Carriers without services (CTT) match by provider; manual methods and DPD by service too.
+      // Carriers without services match by provider; manual methods, DPD and CTT by service too.
       const byService =
         originalProvider === 'manual' ||
         originalProvider === DPD_PORTUGAL_ID ||
+        originalProvider === CTT_EXPRESSO_ID ||
         originalProvider === STORE_PICKUP_ID;
       const own = methods.find(
         (m) => m.providerId === originalProvider && (!byService || m.serviceId === originalService)
@@ -999,7 +1152,9 @@ const EcommerceShipmentService = ({ strapi }: { strapi: Core.Strapi }) => {
         methods.unshift(
           originalProvider === DPD_PORTUGAL_ID && isDpdService(originalService)
             ? { ...dpdEntry(originalService, name), original: true }
-            : isStorePickup(originalProvider, originalService)
+            : originalProvider === CTT_EXPRESSO_ID && isCttServiceId(originalService)
+              ? { ...cttEntry(originalService, name), original: true }
+              : isStorePickup(originalProvider, originalService)
               ? { ...(await storeEntry(name)), original: true }
               : {
                   providerId: originalProvider,
@@ -1177,8 +1332,13 @@ const EcommerceShipmentService = ({ strapi }: { strapi: Core.Strapi }) => {
         }
 
         // DPD Pickup: the point it goes to is recorded on the shipment.
-        const point = isDpdPickup(target!.providerId, target!.serviceId) ? storeOf(dpdPointOf(state.order)) : null;
-        if (isDpdPickup(target!.providerId, target!.serviceId) && !point)
+        const toCttPoint = isCttPoint(target!.providerId, target!.serviceId);
+        const point = isDpdPickup(target!.providerId, target!.serviceId)
+          ? storeOf(dpdPointOf(state.order))
+          : toCttPoint
+            ? storeOf(cttPointOf(state.order))
+            : null;
+        if ((isDpdPickup(target!.providerId, target!.serviceId) || toCttPoint) && !point)
           throw invalid('method.serviceId', 'PICKUP_POINT_REQUIRED');
         return strapi.db.query(u.shipment).create({
           data: {
@@ -1292,6 +1452,11 @@ const EcommerceShipmentService = ({ strapi }: { strapi: Core.Strapi }) => {
       await orders().lockOrder(orderId);
       const row = await loadRow(first.id);
       assertCancellable(row, await orders().computeOrderState(orderId));
+      // CTT has no cancel API and cancels only before the handover (spec 6.4, Ruling 8); the
+      // module's own tables say whether it was handed over.
+      if (row.providerId === CTT_EXPRESSO_ID && (await cttHandovers().isHandedOver(row.id))) {
+        throw new EcommerceCarrierError('CTT_SHIPMENT_CLOSED');
+      }
       return row;
     });
 
@@ -1318,6 +1483,11 @@ const EcommerceShipmentService = ({ strapi }: { strapi: Core.Strapi }) => {
       try {
         if (row.status !== before.status) throw notAvailable();
         assertCancellable(row, await orders().computeOrderState(orderId));
+        // Again under this lock: a CTT handover reserved after the first check (its reservation
+        // takes the same order lock) must not end with a cancelled shipment inside it.
+        if (row.providerId === CTT_EXPRESSO_ID && (await cttHandovers().isHandedOver(row.id))) {
+          throw new EcommerceCarrierError('CTT_SHIPMENT_CLOSED');
+        }
       } catch (err) {
         if (!carrierCancelled) throw err;
         // The carrier already cancelled it but the shipment changed meanwhile (delivered,
@@ -1385,7 +1555,7 @@ const EcommerceShipmentService = ({ strapi }: { strapi: Core.Strapi }) => {
     }
     const carrier = await carrierWith(row.providerId, 'getLabel');
     const labelRef = clean(row.labelRef);
-    const opts = { timeoutMs: CARRIER_CALL_TIMEOUT_MS };
+    const opts = callOptions(row.providerId, row.id, CARRIER_CALL_TIMEOUT_MS);
     const label = await withTimeout(
       labelRef
         ? carrier.adapter.getLabel!(row.externalId, carrier.runtime, opts, labelRef)
@@ -1589,7 +1759,11 @@ const EcommerceShipmentService = ({ strapi }: { strapi: Core.Strapi }) => {
     return viewOf(first.id);
   };
 
-  /** Events the adapter returned, malformed ones dropped. */
+  /** Optional carrier text: trimmed and cut, absent when empty. */
+  const optText = (v: unknown, max = MAX_TEXT): string | undefined =>
+    typeof v === 'string' && v.trim() ? v.trim().slice(0, max) : undefined;
+
+  /** Events the adapter returned, malformed ones dropped; an unknown `status` is ignored. */
   const validTrackingEvents = (raw: unknown): CarrierTrackingEvent[] => {
     if (!Array.isArray(raw)) return [];
     return raw
@@ -1601,43 +1775,44 @@ const EcommerceShipmentService = ({ strapi }: { strapi: Core.Strapi }) => {
           typeof e.occurredAt === 'string' &&
           !Number.isNaN(new Date(e.occurredAt).getTime())
       )
-      .map((e: any) => ({
-        code: e.code.trim().slice(0, MAX_TEXT),
-        description: typeof e.description === 'string' ? e.description : '',
-        occurredAt: new Date(e.occurredAt).toISOString(),
-        delivered: e.delivered === true,
-      }))
+      .map((e: any) => {
+        const reasonCode = optText(e.reasonCode);
+        const situationCode = optText(e.situationCode);
+        const location = optText(e.location);
+        const reason = optText(e.reason);
+        return {
+          code: e.code.trim().slice(0, MAX_TEXT),
+          description: typeof e.description === 'string' ? e.description : '',
+          occurredAt: new Date(e.occurredAt).toISOString(),
+          delivered: e.delivered === true,
+          ...(isDeliveryState(e.status) ? { status: e.status } : {}),
+          ...(reasonCode ? { reasonCode } : {}),
+          ...(situationCode ? { situationCode } : {}),
+          ...(location ? { location } : {}),
+          ...(reason ? { reason } : {}),
+        };
+      })
       .sort((a, b) => a.occurredAt.localeCompare(b.occurredAt));
   };
 
-  /** Manual action only (no cron): fetches the carrier events and marks the delivery. */
-  const refreshTracking = async (
-    shipmentId: number | string,
-    actor: string
-  ): Promise<ShipmentView> => {
+  /**
+   * Stores carrier events on an ACTIVE shipment, under the order lock: new events (deduplicated),
+   * the delivery (`markDelivered`, never from RETURNED), and the delivery state of the latest event
+   * with a `status` (spec 8.2). Entering a notified state emits `SHIPMENT_STATUS_CHANGED` once per
+   * shipment and state (`shp:<id>:state:<state>`). Used by `refreshTracking` and the tracking job,
+   * which fetches the events itself (CTT: one call per 99 objects). Never calls the carrier.
+   */
+  const applyTrackingEvents = async (shipmentId: number | string, raw: unknown): Promise<void> => {
     const u = uids();
     const first = await loadRow(Number(shipmentId));
     const orderId = idOf(first.order) as number;
-    if (carrierless(first.providerId)) throw invalid('shipment', 'NOT_SUPPORTED');
-    if (first.status !== 'ACTIVE' || !first.externalId) throw notAvailable();
-    const carrier = await carrierWith(first.providerId, 'track');
-    // Never inside a transaction: the carrier may be slow.
-    const fetched = await withTimeout(
-      carrier.adapter.track!(
-        { externalId: first.externalId, trackingCode: first.trackingCode ?? null },
-        carrier.runtime,
-        { timeoutMs: CARRIER_CALL_TIMEOUT_MS }
-      ),
-      CARRIER_CALL_TIMEOUT_MS + BACKSTOP_GRACE_MS,
-      false
-    );
-    const trackingEvents = validTrackingEvents(fetched);
-
+    const trackingEvents = validTrackingEvents(raw);
     const collector = events().collector();
     await strapi.db.transaction(async () => {
       await orders().lockOrder(orderId);
       const row = await loadRow(first.id);
       if (row.status !== 'ACTIVE') throw invalid('status', 'SHIPMENT_STATE_CHANGED');
+      const actor = `carrier:${row.providerId}`;
       // Carrier timestamps are normalised, never rejected: never in the future, never before
       // the shipment. The dedup key keeps the carrier's own value so it stays stable.
       const shippedMs = new Date(row.shippedAt ?? row.createdAt).getTime();
@@ -1657,27 +1832,101 @@ const EcommerceShipmentService = ({ strapi }: { strapi: Core.Strapi }) => {
             type: 'TRACKING',
             code: e.code,
             description: e.description || null,
+            reasonCode: e.reasonCode ?? null,
+            situationCode: e.situationCode ?? null,
+            location: e.location ?? null,
             occurredAt: clamp(e.occurredAt),
             source: 'CARRIER',
-            actor: `carrier:${row.providerId}`,
+            actor,
             uniqueKey,
           },
         });
       }
       const delivered = trackingEvents.find((e) => e.delivered);
-      if (delivered && row.deliveryStatus !== 'DELIVERED') {
+      let isDelivered = row.deliveryStatus === 'DELIVERED';
+      if (delivered && !isDelivered) {
         // A false result means a concurrent confirmation won under the order lock: nothing to add.
         await markDelivered(row, orderId, {
           deliveredAt: clamp(delivered.occurredAt),
           source: 'CARRIER',
-          actor: `carrier:${row.providerId}`,
+          actor,
           description: 'Delivery confirmed by the carrier',
           notifyCustomer: true,
           collector,
         });
+        isDelivered = true;
       }
+
+      const latest = latestDeliveryState(trackingEvents);
+      if (!latest) return;
+      // `deliveryStateAt` keeps the carrier's own time (for ordering); the view clamps it.
+      const at = latest.occurredAt;
+      const previousAt: string | null = row.deliveryStateAt
+        ? new Date(row.deliveryStateAt).toISOString()
+        : null;
+      // An older answer never moves the state back.
+      if (previousAt && at < previousAt) return;
+      if (latest.status === row.deliveryState) {
+        // The same state again, later (another attempt): only its time moves.
+        if (!previousAt || at > previousAt) {
+          await strapi.db.query(u.shipment).update({ where: { id: row.id }, data: { deliveryStateAt: at } });
+        }
+        return;
+      }
+      await strapi.db.query(u.shipment).update({
+        where: { id: row.id },
+        data: { deliveryState: latest.status, deliveryStateAt: at },
+      });
+      // A delivered shipment (by the carrier or by hand) only tells the customer about a return.
+      if (!notifiesDeliveryState(latest.status) || (isDelivered && latest.status !== 'RETURNED')) return;
+      const uniqueKey = deliveryStateKey(row.id, latest.status);
+      if (await strapi.db.query(u.shipmentEvent).findOne({ where: { uniqueKey } })) return;
+      const reason = latest.reason ?? null;
+      await strapi.db.query(u.shipmentEvent).create({
+        data: {
+          shipment: row.id,
+          order: orderId,
+          type: 'STATE_CHANGED',
+          code: latest.status,
+          description: reason,
+          reasonCode: latest.reasonCode ?? null,
+          situationCode: latest.situationCode ?? null,
+          location: latest.location ?? null,
+          occurredAt: clamp(at),
+          source: 'CARRIER',
+          actor,
+          uniqueKey,
+        },
+      });
+      collector.emit({
+        type: 'SHIPMENT_STATUS_CHANGED',
+        orderId,
+        payload: { shipmentId: row.id, status: latest.status, reason },
+      });
     });
     await collector.flush();
+  };
+
+  /** "Refresh tracking" (admin): fetches the carrier events, then `applyTrackingEvents`. */
+  const refreshTracking = async (
+    shipmentId: number | string,
+    _actor: string
+  ): Promise<ShipmentView> => {
+    const first = await loadRow(Number(shipmentId));
+    if (carrierless(first.providerId)) throw invalid('shipment', 'NOT_SUPPORTED');
+    if (first.status !== 'ACTIVE' || !first.externalId) throw notAvailable();
+    const carrier = await carrierWith(first.providerId, 'track');
+    // Never inside a transaction: the carrier may be slow.
+    const fetched = await withTimeout(
+      carrier.adapter.track!(
+        { externalId: first.externalId, trackingCode: first.trackingCode ?? null },
+        carrier.runtime,
+        { timeoutMs: CARRIER_CALL_TIMEOUT_MS }
+      ),
+      CARRIER_CALL_TIMEOUT_MS + BACKSTOP_GRACE_MS,
+      false
+    );
+    await applyTrackingEvents(first.id, fetched);
     return viewOf(first.id);
   };
 
@@ -1692,6 +1941,7 @@ const EcommerceShipmentService = ({ strapi }: { strapi: Core.Strapi }) => {
     confirmDelivery,
     updateTracking,
     refreshTracking,
+    applyTrackingEvents,
   };
 };
 

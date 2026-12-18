@@ -51,6 +51,7 @@ const SHIPMENT_TEMPLATES: string[] = [
   'PARTIAL_SHIPMENT',
   'FULL_SHIPMENT',
   'TRACKING_UPDATED',
+  'DELIVERY_STATUS_UPDATED',
   'READY_FOR_PICKUP',
   'DELIVERY_CONFIRMATION',
 ];
@@ -194,6 +195,7 @@ const EcommerceNotificationService = ({ strapi }: { strapi: Core.Strapi }) => {
       type === 'PARTIAL_SHIPMENT' ||
       type === 'FULL_SHIPMENT' ||
       type === 'TRACKING_UPDATED' ||
+      type === 'DELIVERY_STATUS_UPDATED' ||
       type === 'READY_FOR_PICKUP'
     ) {
       const shipmentId = idOf(p.shipmentId);

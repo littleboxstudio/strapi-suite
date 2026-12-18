@@ -234,6 +234,16 @@ export function createFakeDb(
       return r ? populate(uid, r, p.populate) : null;
     },
     count: async (p: any = {}) => tables[uid].filter((r) => match(uid, r, p.where)).length,
+    /** Strapi's `createMany`: plain rows only (no relations), `{ count }`. */
+    createMany: async ({ data: list }: any) => {
+      for (const data of list) {
+        assertJsonColumns(uid, data);
+        checkUnique(uid, data);
+        seq[uid] = (seq[uid] ?? 0) + 1;
+        tables[uid].push({ id: seq[uid], ...data });
+      }
+      return { count: list.length };
+    },
     create: async ({ data: input }: any) => {
       const { data, apply } = splitManyToMany(uid, input);
       assertJsonColumns(uid, data);

@@ -9,6 +9,7 @@ const EcommerceOrderController = ({ strapi }: { strapi: Core.Strapi }) => {
   const payments = (): any => strapi.plugin(PLUGIN_ID).service('EcommercePaymentService');
   const promotions = (): any => strapi.plugin(PLUGIN_ID).service('EcommercePromotionService');
   const pickup = (): any => strapi.plugin(PLUGIN_ID).service('EcommercePickupPointService');
+  const cttPickup = (): any => strapi.plugin(PLUGIN_ID).service('EcommerceCttPickupPointService');
   const methodSuggestions = (): any =>
     strapi.plugin(PLUGIN_ID).service('EcommercePaymentMethodSuggestionService');
   const actorOf = (ctx: any): string => `user:${ctx.state?.user?.id}`;
@@ -151,6 +152,17 @@ const EcommerceOrderController = ({ strapi }: { strapi: Core.Strapi }) => {
       return respond(
         ctx,
         async () => ({ points: await pickup().search({ postalCode: str(postalCode) ?? '' }) }),
+        undefined,
+        true
+      );
+    },
+
+    /** GET /ctt/pickup-points?postalCode=: CTT points from the module's copy → `{ points }` (spec 5.3). */
+    cttPickupPoints: (ctx: any) => {
+      const { postalCode } = ctx.query || {};
+      return respond(
+        ctx,
+        async () => ({ points: await cttPickup().search({ postalCode: str(postalCode) ?? '' }) }),
         undefined,
         true
       );

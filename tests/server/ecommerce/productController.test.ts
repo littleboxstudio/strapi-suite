@@ -14,6 +14,36 @@ function setup(services: Record<string, any>) {
 }
 
 describe('EcommerceProductController', () => {
+  describe('move (catalog position)', () => {
+    it('passes the id and position and answers the final position', async () => {
+      const move = vi.fn().mockResolvedValue({ position: 3 });
+      const controller = setup({ EcommerceProductService: { move } });
+      const ctx: any = { params: { id: '7' }, request: { body: { position: 3 } } };
+      await controller.move(ctx);
+      expect(move).toHaveBeenCalledWith(7, 3);
+      expect(ctx.body).toEqual({ position: 3 });
+    });
+
+    it('answers 400 for an invalid position', async () => {
+      const errors = [{ path: 'position', code: 'invalid' }];
+      const controller = setup({
+        EcommerceProductService: { move: vi.fn().mockRejectedValue(new EcommerceValidationError('Invalid product', errors)) },
+      });
+      const ctx: any = { params: { id: '7' }, request: { body: { position: 0 } }, badRequest: vi.fn() };
+      await controller.move(ctx);
+      expect(ctx.badRequest).toHaveBeenCalledWith('Invalid product', { errors });
+    });
+
+    it('answers 404 for an unknown product', async () => {
+      const controller = setup({
+        EcommerceProductService: { move: vi.fn().mockRejectedValue(new EcommerceNotFoundError('Product not found')) },
+      });
+      const ctx: any = { params: { id: '404' }, request: { body: { position: 1 } }, notFound: vi.fn() };
+      await controller.move(ctx);
+      expect(ctx.notFound).toHaveBeenCalledWith('Product not found');
+    });
+  });
+
   it('translate returns 409 AI_NOT_CONFIGURED without credentials', async () => {
     const controller = setup({ AiTranslationModuleService: { getCredentials: vi.fn().mockResolvedValue(null) } });
     const ctx: any = { request: { body: {} } };

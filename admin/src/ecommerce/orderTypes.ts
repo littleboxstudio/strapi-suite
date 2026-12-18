@@ -32,7 +32,10 @@ export type Address = {
   phone?: string;
 };
 
-/** The DPD pickup point of an order (spec 5.2); `customerAddress` is what the customer sent. */
+/**
+ * The pickup point of an order (DPD spec 5.2; CTT Ruling 11): `customerAddress` is what the
+ * customer sent; `kind` is `'CTT'` on CTT points only.
+ */
 export type OrderPickupPoint = {
   id: string;
   name: string;
@@ -41,6 +44,7 @@ export type OrderPickupPoint = {
   postalCode: string;
   city: string;
   country: string;
+  kind?: 'CTT';
   customerAddress: Address;
 };
 
@@ -1352,9 +1356,24 @@ export type ShipmentItem = {
   quantity: number;
 };
 
+/** Normalised carrier delivery state (server `domain/deliveryStates.ts`), any carrier. */
+export type DeliveryState =
+  | 'PRE_ADVISED'
+  | 'IN_TRANSIT'
+  | 'ON_HOLD'
+  | 'OUT_FOR_DELIVERY'
+  | 'AVAILABLE_FOR_PICKUP'
+  | 'FAILED_ATTEMPT'
+  | 'DELIVERED'
+  | 'RETURNED';
+
 export type ShipmentEvent = {
   type: string;
+  /** The carrier's event code (TRACKING) or the state (STATE_CHANGED). */
+  code?: string | null;
   description: string | null;
+  /** Where the carrier event happened, when it says. */
+  location?: string | null;
   occurredAt: string | null;
   source: string | null;
 };
@@ -1372,6 +1391,9 @@ export type ShipmentView = {
   labelAvailable: boolean;
   deliveryStatus: DeliveryStatus | null;
   deliverySource: 'MANUAL' | 'CARRIER' | null;
+  /** The latest carrier state (null until the carrier reports one). */
+  deliveryState?: DeliveryState | null;
+  deliveryStateAt?: string | null;
   shippedAt: string | null;
   deliveredAt: string | null;
   cancelledAt: string | null;

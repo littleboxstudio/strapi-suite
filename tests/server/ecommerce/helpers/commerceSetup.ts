@@ -65,6 +65,8 @@ export const UIDS = {
   collectionTranslation: `${P}collection-translation`,
   collectionProduct: `${P}collection-product`,
   customerEvent: `${P}customer-event`,
+  cttDocument: `${P}ctt-document`,
+  cttHandover: `${P}ctt-handover`,
 };
 
 const RELATIONS: FakeRelations = {

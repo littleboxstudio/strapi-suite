@@ -7,6 +7,7 @@ import {
   defaultDeliveredAtInput,
   defaultShipMethodKey,
   defaultShipLines,
+  deliveryStateNote,
   hasUnpaidPending,
   deliveredAtInputToIso,
   emptyShipForm,
@@ -525,5 +526,33 @@ describe('emptyOptionalShipFields', () => {
     expect(emptyOptionalShipFields({ trackingCode: '', trackingUrl: '' }, { kind: 'CARRIER' })).toEqual([]);
     expect(emptyOptionalShipFields({ trackingCode: '', trackingUrl: '' }, { kind: 'STORE_PICKUP' })).toEqual([]);
     expect(emptyOptionalShipFields({ trackingCode: '', trackingUrl: '' }, null)).toEqual([]);
+  });
+});
+
+describe('deliveryStateNote', () => {
+  it('shows the carrier state of an ACTIVE shipment; a return is a danger note', () => {
+    expect(deliveryStateNote({ status: 'ACTIVE', deliveryStatus: 'IN_TRANSIT', deliveryState: 'OUT_FOR_DELIVERY' })).toEqual({
+      state: 'OUT_FOR_DELIVERY',
+      tone: 'neutral600',
+    });
+    expect(deliveryStateNote({ status: 'ACTIVE', deliveryStatus: 'IN_TRANSIT', deliveryState: 'FAILED_ATTEMPT' })?.tone).toBe('warning600');
+    expect(deliveryStateNote({ status: 'ACTIVE', deliveryStatus: 'DELIVERED', deliveryState: 'RETURNED' })).toEqual({
+      state: 'RETURNED',
+      tone: 'danger600',
+    });
+  });
+
+  it('nothing without a state, for a non-ACTIVE shipment, or when the badge already says delivered', () => {
+    expect(deliveryStateNote({ status: 'ACTIVE', deliveryStatus: 'IN_TRANSIT', deliveryState: null })).toBeNull();
+    expect(deliveryStateNote({ status: 'ACTIVE', deliveryStatus: 'IN_TRANSIT' })).toBeNull();
+    expect(deliveryStateNote({ status: 'CANCELLED', deliveryStatus: 'IN_TRANSIT', deliveryState: 'IN_TRANSIT' })).toBeNull();
+    expect(deliveryStateNote({ status: 'ACTIVE', deliveryStatus: 'DELIVERED', deliveryState: 'DELIVERED' })).toBeNull();
+    // Delivered: only a return is shown.
+    expect(deliveryStateNote({ status: 'ACTIVE', deliveryStatus: 'DELIVERED', deliveryState: 'OUT_FOR_DELIVERY' })).toBeNull();
+    expect(deliveryStateNote({ status: 'ACTIVE', deliveryStatus: 'DELIVERED', deliveryState: 'FAILED_ATTEMPT' })).toBeNull();
+    expect(deliveryStateNote({ status: 'ACTIVE', deliveryStatus: 'DELIVERED', deliveryState: 'RETURNED' })).toEqual({
+      state: 'RETURNED',
+      tone: 'danger600',
+    });
   });
 });

@@ -8,6 +8,8 @@ import {
   normalizePickupPostalCode,
   pickupPointLines,
   pickupSearchErrorCode,
+  pickupSearchErrorId,
+  pickupTextId,
   storeSelection,
   weekdayName,
 } from '../../utils/pickupPoints';
@@ -26,12 +28,15 @@ type Props = {
   stores?: PickupStore[] | null;
   /** Store pickup: a hint under the store select. */
   hint?: string;
+  /** The method's carrier: `ctt-expresso` searches the CTT module's points, anything else DPD's. */
+  providerId?: string | null;
 };
 
 /**
- * DPD Pickup (spec 5.3): search the pickup points by postal code (the same server search as the
- * storefront), then choose one. Each point shows its name, address, postal code and city, and
- * compact opening hours. With `stores` (Store pickup), a select of those stores instead.
+ * DPD Pickup (spec 5.3) and the CTT point services (CTT Ruling 11, by `providerId`): search the
+ * points by postal code (the same server search as the storefront), then choose one. Each point
+ * shows its name, address, postal code and city, and compact opening hours. With `stores` (Store
+ * pickup), a select of those stores instead.
  */
 const PickupPointPicker = ({ stores, hint, ...props }: Props) =>
   stores ? (
@@ -44,16 +49,17 @@ const PickupPointPicker = ({ stores, hint, ...props }: Props) =>
       error={props.error}
     />
   ) : (
-    <DpdPointSearch {...props} />
+    // A new carrier remounts the search: another carrier's list is never offered.
+    <PointSearch key={props.providerId ?? 'dpd'} {...props} />
   );
 
-const DpdPointSearch = ({ initialPostalCode = '', value, onChange, disabled = false, error }: Props) => {
+const PointSearch = ({ initialPostalCode = '', value, onChange, disabled = false, error, providerId }: Props) => {
   const { formatMessage, locale } = useIntl();
   const t = (id: string, values?: Record<string, any>) => formatMessage({ id: getTranslation(id) }, values);
   const codeText = (code: string) =>
     formatMessage({
-      id: getTranslation(`ecommerce.orders.errors.${code}`),
-      defaultMessage: t('ecommerce.orders.errors.PICKUP_SEARCH_FAILED'),
+      id: getTranslation(pickupSearchErrorId(code, providerId)),
+      defaultMessage: t(pickupSearchErrorId('PICKUP_SEARCH_FAILED', providerId)),
     });
 
   const [postalCode, setPostalCode] = useState(initialPostalCode);
@@ -73,7 +79,7 @@ const DpdPointSearch = ({ initialPostalCode = '', value, onChange, disabled = fa
     setSearching(true);
     setSearchError(null);
     try {
-      const found = await new SearchPickupPoints().execute(code);
+      const found = await new SearchPickupPoints().execute(code, providerId);
       setPoints(found);
       setSearchedCode(code);
       setPostalCode(code);
@@ -94,7 +100,7 @@ const DpdPointSearch = ({ initialPostalCode = '', value, onChange, disabled = fa
         <Box style={{ flex: 1 }}>
           <Field.Root
             name="pickupPostalCode"
-            hint={t('ecommerce.orders.pickup.postalCodeHint')}
+            hint={t(pickupTextId('postalCodeHint', providerId))}
             error={searchError ? codeText(searchError) : undefined}
           >
             <Field.Label>{t('ecommerce.orders.pickup.postalCode')}</Field.Label>
@@ -135,7 +141,7 @@ const DpdPointSearch = ({ initialPostalCode = '', value, onChange, disabled = fa
 
       {!searching && points && points.length === 0 && (
         <Typography variant="omega" textColor="neutral600">
-          {t('ecommerce.orders.pickup.none')}
+          {t(pickupTextId('none', providerId))}
         </Typography>
       )}
 

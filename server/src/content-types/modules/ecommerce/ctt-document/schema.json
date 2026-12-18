@@ -1,0 +1,58 @@
+{
+  "kind": "collectionType",
+  "collectionName": "ltb_st_module_ecommerce_ctt_documents",
+  "info": {
+    "singularName": "ltb-st-module-ecommerce-ctt-document",
+    "pluralName": "ltb-st-module-ecommerce-ctt-documents",
+    "displayName": "Littlebox Strapi Suite - E-commerce CTT Document",
+    "description": "CTT Expresso documents (guides, close certificates). Private: never in the Media Library."
+  },
+  "options": {
+    "draftAndPublish": false,
+    "comment": ""
+  },
+  "attributes": {
+    "kind": {
+      "type": "enumeration",
+      "enum": [
+        "GUIDE",
+        "CERTIFICATE"
+      ],
+      "required": true
+    },
+    "filename": {
+      "type": "string",
+      "required": true
+    },
+    "content": {
+      "type": "text",
+      "required": true,
+      "private": true
+    },
+    "shipment": {
+      "type": "integer"
+    },
+    "handover": {
+      "type": "integer"
+    }
+  },
+  "pluginOptions": {
+    "content-manager": {
+      "visible": false
+    },
+    "content-type-builder": {
+      "visible": false
+    },
+    "i18n": {
+      "localized": false
+    }
+  },
+  "indexes": [
+    {
+      "name": "ecommerce_ctt_document_shipment",
+      "columns": [
+        "shipment"
+      ]
+    }
+  ]
+}

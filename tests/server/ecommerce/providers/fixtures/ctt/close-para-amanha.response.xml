@@ -1,0 +1,20 @@
+<s:Envelope xmlns:s="http://schemas.xmlsoap.org/soap/envelope/">
+   <s:Body>
+      <CloseShipmentResponse xmlns="http://tempuri.org/">
+         <CloseShipmentResult xmlns:a="http://schemas.datacontract.org/2004/07/CTTExpressoWS" xmlns:i="http://www.w3.org/2001/XMLSchema-instance">
+            <a:DocumentsList>
+               <a:DocumentData>
+                  <a:File>JVBERi0xLjQKMSAwIG9iajw8L1R5cGUvQ2F0YWxvZy9QYWdlcyAyIDAgUj4+ZW5kb2JqCjIgMCBvYmo8PC9UeXBlL1BhZ2VzL0tpZHNbXS9Db3VudCAwPj5lbmRvYmoKdHJhaWxlcjw8L1Jvb3QgMSAwIFI+PgolJUVPRgo=</a:File>
+                  <a:FileName>CA1</a:FileName>
+               </a:DocumentData>
+               <a:DocumentData>
+                  <a:File>JVBERi0xLjQKMSAwIG9iajw8L1R5cGUvQ2F0YWxvZy9QYWdlcyAyIDAgUj4+ZW5kb2JqCjIgMCBvYmo8PC9UeXBlL1BhZ2VzL0tpZHNbXS9Db3VudCAwPj5lbmRvYmoKdHJhaWxlcjw8L1Jvb3QgMSAwIFI+PgolJUVPRgo=</a:File>
+                  <a:FileName>CA1</a:FileName>
+               </a:DocumentData>
+            </a:DocumentsList>
+            <a:ErrorsList/>
+            <a:Status>Success</a:Status>
+         </CloseShipmentResult>
+      </CloseShipmentResponse>
+   </s:Body>
+</s:Envelope>

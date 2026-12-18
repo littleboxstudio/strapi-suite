@@ -553,10 +553,10 @@ describe('apiErrorCode / apiErrorMessageId', () => {
       ])
     );
     expect(en[`${P}ecommerce.orders.errors.CARRIER_RETRY_UNSAFE`]).toBe(
-      'DPD may already have created this shipment. Check the DPD portal; if it is not there, mark this shipment as failed and ship again.'
+      'The carrier may already have created this shipment. Check its portal before marking it as failed.'
     );
     expect(pt[`${P}ecommerce.orders.errors.CARRIER_RETRY_UNSAFE`]).toBe(
-      'A DPD pode já ter criado este envio. Verifique no portal da DPD; se não estiver lá, marque este envio como falhado e expeça novamente.'
+      'A transportadora pode já ter criado este envio. Verifique no portal da transportadora antes de o marcar como falhado.'
     );
     expect(en[`${P}ecommerce.orders.shipments.cancel.manualCarrier`]).toBe("Cancel it also on the carrier's portal.");
     expect(pt[`${P}ecommerce.orders.shipments.cancel.manualCarrier`]).toBe('Anule-o também no portal da transportadora.');

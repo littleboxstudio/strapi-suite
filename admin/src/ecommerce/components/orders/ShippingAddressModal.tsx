@@ -15,7 +15,9 @@ import {
   shippingAddressErrors,
 } from '../../utils/orderEditing';
 import {
+  CTT_EXPRESSO_ID,
   isStorePickupMethod,
+  pickupTextId,
   newPickupSelection,
   pickupErrorId,
   pickupSelectionInput,
@@ -76,6 +78,8 @@ const ShippingAddressDialog = ({ order, canManage, onSaved, onClose }: Props & {
   const [newPoint, setNewPoint] = useState<PickupSelection | null>(null);
   // Store pickup: the point is a store, chosen among the stores of the Ship modal's method.
   const storeOrder = !!pickupPoint && isStorePickupMethod(currentShippingMethod(order.shippingLines));
+  // The point's own carrier names its labels (a CTT point is marked by its kind).
+  const pointProvider = pickupPoint?.kind === 'CTT' ? CTT_EXPRESSO_ID : null;
   const [stores, setStores] = useState<PickupStore[] | null>(null);
   const [storesFailed, setStoresFailed] = useState(false);
 
@@ -204,7 +208,7 @@ const ShippingAddressDialog = ({ order, canManage, onSaved, onClose }: Props & {
                 <Box padding={3} background="neutral100" hasRadius>
                   <Flex direction="column" alignItems="flex-start" gap={1}>
                     <Typography variant="omega" fontWeight="semiBold">
-                      {t(storeOrder ? 'ecommerce.orders.pickup.store.current' : 'ecommerce.orders.pickup.current', {
+                      {t(storeOrder ? 'ecommerce.orders.pickup.store.current' : pickupTextId('current', pointProvider), {
                         name: pickupPoint.name,
                         id: pickupPoint.id,
                       })}
@@ -226,7 +230,7 @@ const ShippingAddressDialog = ({ order, canManage, onSaved, onClose }: Props & {
               {pickupPoint && editable && !changingPoint && (
                 <Box>
                   <Button variant="secondary" onClick={() => setChangingPoint(true)} disabled={busy}>
-                    {t(storeOrder ? 'ecommerce.orders.pickup.store.change' : 'ecommerce.orders.pickup.change')}
+                    {t(storeOrder ? 'ecommerce.orders.pickup.store.change' : pickupTextId('change', pointProvider))}
                   </Button>
                 </Box>
               )}
@@ -243,6 +247,7 @@ const ShippingAddressDialog = ({ order, canManage, onSaved, onClose }: Props & {
               {pickupPoint && editable && changingPoint && (!storeOrder || stores) && (
                 <PickupPointPicker
                   stores={storeOrder ? stores : null}
+                  providerId={currentShippingMethod(order.shippingLines)?.providerId}
                   initialPostalCode={pickupPoint.customerAddress?.postalCode ?? pickupPoint.postalCode}
                   value={newPoint}
                   onChange={(next) => {

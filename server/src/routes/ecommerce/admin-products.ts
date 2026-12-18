@@ -32,6 +32,8 @@ export default [
   route('PUT', '/admin/ecommerce/products/:id', 'update', manage),
   route('DELETE', '/admin/ecommerce/products/:id', 'delete', manage),
   route('PUT', '/admin/ecommerce/products/:id/active', 'setActive', manage),
+  // The product's place in the catalog order (drag and drop / "Move to position").
+  route('PUT', '/admin/ecommerce/products/:id/position', 'move', manage),
   route('POST', '/admin/ecommerce/products/:id/duplicate', 'duplicate', manage),
   route('PUT', '/admin/ecommerce/variants/:id/active', 'setVariantActive', manage),
   route('POST', '/admin/ecommerce/images', 'uploadImage', manage),

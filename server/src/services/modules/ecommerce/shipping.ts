@@ -23,6 +23,14 @@ import {
 import { storeCurrencyOf } from './domain/currency';
 import { DPD_SERVICE_IDS, dpdServedCountries, readDpdServices } from './domain/dpdServices';
 import type { DpdServiceId } from './domain/dpdServices';
+import {
+  CTT_EXPRESSO_ID,
+  CTT_SERVICE_IDS,
+  cttServedCountries,
+  hasCttCredentials,
+  isCttServiceId,
+  readCttServices,
+} from './domain/cttServices';
 import { DPD_PORTUGAL_ID } from './providers/definitions/dpd-portugal';
 import { hasDpdCredentials } from './providers/carriers/dpd/client';
 import { STORE_PICKUP_ID, readStorePickup, storePickupRates, storePickupServedCountries } from './domain/storePickup';
@@ -159,6 +167,7 @@ const failureCode = (error: unknown): string => {
 /** The countries a carrier quotes for: its rates (DPD, active services; store pickup) or `config.countries`. */
 const carrierCountries = (providerId: string, rt: ProviderRuntime, countries: readonly ShippingCountry[]): string[] => {
   if (providerId === DPD_PORTUGAL_ID) return dpdServedCountries(readDpdServices(rt.config.services), countries);
+  if (providerId === CTT_EXPRESSO_ID) return cttServedCountries(readCttServices(rt.config.services), countries);
   if (providerId === STORE_PICKUP_ID) {
     return storePickupServedCountries(readStorePickup(rt.config.storePickup), countries);
   }
@@ -172,6 +181,10 @@ const carrierRates = (providerId: string, rt: ProviderRuntime, countries: readon
   if (providerId === DPD_PORTUGAL_ID) {
     const services = readDpdServices(rt.config.services);
     return DPD_SERVICE_IDS.filter((id) => services[id].active).map((id) => services[id].rates);
+  }
+  if (providerId === CTT_EXPRESSO_ID) {
+    const services = readCttServices(rt.config.services);
+    return CTT_SERVICE_IDS.filter((id) => services[id].active).map((id) => services[id].rates);
   }
   if (providerId === STORE_PICKUP_ID) return [storePickupRates(readStorePickup(rt.config.storePickup), countries)];
   return [];
@@ -201,6 +214,15 @@ type Settings = {
 
 const EcommerceShippingService = ({ strapi }: { strapi: Core.Strapi }) => {
   const settings = (): Settings => strapi.plugin(PLUGIN_ID).service('EcommerceSettingsService');
+  /** The rows of the CTT points copy; null when unknown (the options are then kept). */
+  const cttPointCount = async (): Promise<number | null> => {
+    try {
+      const points: any = strapi.plugin(PLUGIN_ID).service('EcommerceCttPickupPointService');
+      return typeof points?.count === 'function' ? Number(await points.count()) : null;
+    } catch {
+      return null;
+    }
+  };
   const getDefaultLocale = async (): Promise<string> =>
     strapi.plugin('i18n').service('locales').getDefaultLocale();
 
@@ -270,10 +292,16 @@ const EcommerceShippingService = ({ strapi }: { strapi: Core.Strapi }) => {
               { timeoutMs: QUOTE_TIMEOUT_MS }
             );
             if (!Array.isArray(result)) throw new EcommerceCarrierError('INVALID_QUOTE');
-            const valid = result
+            let valid = result
               .map((o) => pickOption(o, providerId))
               .filter((o): o is ShippingOption => o !== null);
-            return { options: valid, invalid: valid.length !== result.length };
+            const invalid = valid.length !== result.length;
+            // A CTT point service needs the module's copy of the points: with none, the customer
+            // could choose it and then find no point. Counted only when a point option is quoted.
+            if (providerId === CTT_EXPRESSO_ID && valid.some((o) => o.requiresPickupPoint)) {
+              if ((await cttPointCount()) === 0) valid = valid.filter((o) => !o.requiresPickupPoint);
+            }
+            return { options: valid, invalid };
           })(),
           QUOTE_TIMEOUT_MS
         )
@@ -350,7 +378,8 @@ const EcommerceShippingService = ({ strapi }: { strapi: Core.Strapi }) => {
       const usable =
         !!runtime &&
         (runtime.active || (opts.forShipment === true &&
-          ((providerId === DPD_PORTUGAL_ID && hasDpdCredentials(runtime)) || providerId === STORE_PICKUP_ID)));
+          ((providerId === DPD_PORTUGAL_ID && hasDpdCredentials(runtime)) ||
+          (providerId === CTT_EXPRESSO_ID && hasCttCredentials(runtime)) || providerId === STORE_PICKUP_ID)));
       if (!adapter || !runtime || !usable) throw new EcommerceCarrierError('CARRIER_NOT_CONFIGURED');
       return { adapter, runtime: { config: runtime.config, secrets: runtime.secrets } };
     },
@@ -378,6 +407,14 @@ const EcommerceShippingService = ({ strapi }: { strapi: Core.Strapi }) => {
           ? countries.filter((c) => hasAnyRate(services[serviceId as DpdServiceId].rates, c.country)).map((c) => c.country)
           : runtime
             ? dpdServedCountries(services, all)
+            : [];
+      } else if (providerId === CTT_EXPRESSO_ID) {
+        const runtime = await svc.getRuntime(providerId);
+        const services = readCttServices(runtime?.config.services);
+        own = isCttServiceId(serviceId)
+          ? countries.filter((c) => hasAnyRate(services[serviceId].rates, c.country)).map((c) => c.country)
+          : runtime
+            ? cttServedCountries(services, all)
             : [];
       } else if (providerId === STORE_PICKUP_ID) {
         const runtime = await svc.getRuntime(providerId);
@@ -409,6 +446,10 @@ const EcommerceShippingService = ({ strapi }: { strapi: Core.Strapi }) => {
       if (providerId === DPD_PORTUGAL_ID) {
         const services = readDpdServices(runtime?.config.services);
         return (DPD_SERVICE_IDS as readonly string[]).includes(serviceId) && fits(services[serviceId as DpdServiceId].rates);
+      }
+      if (providerId === CTT_EXPRESSO_ID) {
+        const services = readCttServices(runtime?.config.services);
+        return isCttServiceId(serviceId) && fits(services[serviceId].rates);
       }
       if (providerId === STORE_PICKUP_ID) return fits(storePickupRates(readStorePickup(runtime?.config.storePickup), countries));
       const served = runtime?.config.countries;

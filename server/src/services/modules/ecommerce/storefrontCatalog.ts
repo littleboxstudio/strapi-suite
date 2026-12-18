@@ -5,6 +5,7 @@ import { galleryCover, sortGallery } from './domain/galleryImages';
 import { EcommerceNotFoundError, EcommerceValidationError } from './errors';
 import { categoryPath, subtreeIds } from './domain/organization';
 import { COLLECTION_SORTS, sortEntries, type CollectionSort } from './domain/collections';
+import { byCatalogOrder } from './domain/productOrder';
 import { storeCurrencyOf } from './domain/currency';
 
 /** Image exactly as stored by the upload provider. `alt` is the product name (no `alt` column exists). */
@@ -129,9 +130,22 @@ export type PublicCollectionPage = { results: PublicCollection[]; pagination: Pa
 
 const DEFAULT_PAGE_SIZE = 24;
 const MAX_PAGE_SIZE = 50;
-const SORTS = ['newest', 'oldest', 'price_asc', 'price_desc', 'name_asc', 'name_desc', 'best_selling'] as const;
+const SORTS = [
+  'newest',
+  'oldest',
+  'price_asc',
+  'price_desc',
+  'name_asc',
+  'name_desc',
+  'best_selling',
+  'manual',
+] as const;
 type StorefrontSort = (typeof SORTS)[number];
-const SORT_ORDER: Record<StorefrontSort, CollectionSort> = {
+/**
+ * The collection sort each storefront sort uses. `manual` is not one: it is the catalog order (the
+ * admin's global product order), never a collection's own sort.
+ */
+const SORT_ORDER: Record<Exclude<StorefrontSort, 'manual'>, CollectionSort> = {
   newest: 'NEWEST',
   oldest: 'OLDEST',
   price_asc: 'PRICE_ASC',
@@ -428,8 +442,10 @@ const EcommerceStorefrontCatalogService = ({ strapi }: { strapi: Core.Strapi }) 
       if (tagIds) where.tags = { id: { $in: tagIds } };
 
       // An explicit sort wins; with a collection, its own sort order; else newest.
-      const order: CollectionSort = sort
-        ? SORT_ORDER[sort as StorefrontSort]
+      // `manual`: the catalog order, whatever the category or collection filters.
+      const catalogOrder = sort === 'manual';
+      const order: CollectionSort = sort && !catalogOrder
+        ? SORT_ORDER[sort as Exclude<StorefrontSort, 'manual'>]
         : collection && (COLLECTION_SORTS as readonly string[]).includes(collection.sortOrder)
           ? collection.sortOrder
           : collection
@@ -449,7 +465,7 @@ const EcommerceStorefrontCatalogService = ({ strapi }: { strapi: Core.Strapi }) 
       ).filter((p) => activeVariants(p).length > 0);
 
       const positions = new Map<number, number>();
-      if (order === 'MANUAL' && collection) {
+      if (!catalogOrder && order === 'MANUAL' && collection) {
         const members: any[] = await strapi.db.query(u.collectionProduct).findMany({
           where: { collection: { id: collection.id } },
           select: ['position'],
@@ -458,25 +474,24 @@ const EcommerceStorefrontCatalogService = ({ strapi }: { strapi: Core.Strapi }) 
         for (const m of members) if (m.product?.id) positions.set(m.product.id, m.position ?? 0);
       }
       const sold: Map<number, number> =
-        order === 'BEST_SELLING' && rows.length
+        !catalogOrder && order === 'BEST_SELLING' && rows.length
           ? await strapi
               .plugin(PLUGIN_ID)
               .service('EcommerceCollectionService')
               .unitsSoldByProduct(rows.map((p) => p.id))
           : new Map();
 
-      const entries = sortEntries(
-        rows.map((p) => ({
-          id: p.id as number,
-          p,
-          name: nameOf(p, q.locale, defaultLocale),
-          unitsSold: sold.get(p.id) ?? 0,
-          position: positions.get(p.id) ?? Number.MAX_SAFE_INTEGER,
-          ...summary(activeVariants(p)),
-        })),
-        order,
-        q.locale
-      );
+      const unsorted = rows.map((p) => ({
+        id: p.id as number,
+        p,
+        name: nameOf(p, q.locale, defaultLocale),
+        unitsSold: sold.get(p.id) ?? 0,
+        position: positions.get(p.id) ?? Number.MAX_SAFE_INTEGER,
+        ...summary(activeVariants(p)),
+      }));
+      const entries = catalogOrder
+        ? unsorted.sort((a, b) => byCatalogOrder(a.p, b.p))
+        : sortEntries(unsorted, order, q.locale);
 
       const total = entries.length;
       const slice = entries.slice((page - 1) * pageSize, page * pageSize);

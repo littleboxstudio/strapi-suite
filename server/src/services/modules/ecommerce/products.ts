@@ -5,6 +5,8 @@ import {
   FieldError,
   ProductInput,
   isBlank,
+  normalizeHsCode,
+  normalizeOriginCountry,
   VariantInput,
   resolveUniqueSlug,
   sanitizeDescription,
@@ -19,6 +21,7 @@ import { EcommerceNotFoundError, EcommerceValidationError } from './errors';
 import { categoryPath, subtreeIds, type CategoryNode } from './domain/organization';
 import { deleteMatching } from '../../../utils/deleteMatching';
 import { composeOptionText, textLocales, type OptionInput } from './domain/productOptions';
+import { isCatalogPosition, moveInCatalog, nextCatalogPosition, sortCatalog } from './domain/productOrder';
 
 const PAGE_SIZE = 50 as const;
 
@@ -37,6 +40,8 @@ export type ProductListItem = {
   variantCount: number;
   hasNegativeStock: boolean;
   active: boolean;
+  /** 1-based rank in the catalog order of ALL products (not of the filtered list). */
+  position: number;
 };
 
 export type ProductListFilters = {
@@ -67,6 +72,8 @@ export type ProductDetail = Omit<
   tags: { id: number; name: string }[];
   /** Manual and automated collections the product is in. */
   collections: { id: number; title: string; type: 'MANUAL' | 'AUTOMATED' }[];
+  hsCode: string | null;
+  originCountry: string | null;
   variants: (VariantInput & {
     id: number;
     images: ImageRecord[];
@@ -179,6 +186,16 @@ const EcommerceProductService = ({ strapi }: { strapi: Core.Strapi }) => {
       });
     }
     return errors;
+  };
+
+  /** The customs fields present in `input` (validated), normalized; on create every field is written. */
+  const customsData = (input: ProductInput, creating: boolean): Record<string, string | null> => {
+    const data: Record<string, string | null> = {};
+    if (creating || input.hsCode !== undefined) data.hsCode = normalizeHsCode(input.hsCode) || null;
+    if (creating || input.originCountry !== undefined) {
+      data.originCountry = normalizeOriginCountry(input.originCountry) || null;
+    }
+    return data;
   };
 
   /**
@@ -492,11 +509,22 @@ const EcommerceProductService = ({ strapi }: { strapi: Core.Strapi }) => {
 
     const savedId: number = await strapi.db.transaction(async () => {
       let id = productId;
-      const organized = await organizationData(input, id === null);
+      const organized = { ...(await organizationData(input, id === null)), ...customsData(input, id === null) };
       if (id === null) {
+        // A new product goes to the end of the catalog order (see `nextCatalogPosition`).
+        const unpositioned: number = await strapi.db.query(u.product).count({ where: { position: { $null: true } } });
+        const last: { position: number | null }[] = unpositioned
+          ? []
+          : await strapi.db.query(u.product).findMany({
+              where: { position: { $null: false } },
+              orderBy: { position: 'desc' },
+              limit: 1,
+              select: ['position'],
+            });
+        const position = nextCatalogPosition(unpositioned > 0, last[0]?.position);
         const created = await strapi.db
           .query(u.product)
-          .create({ data: { active: input.active, ...organized } });
+          .create({ data: { active: input.active, position, ...organized } });
         id = created.id as number;
       } else {
         await strapi.db
@@ -723,16 +751,30 @@ const EcommerceProductService = ({ strapi }: { strapi: Core.Strapi }) => {
       const defaultLocale = await getDefaultLocale();
       const locale = params.locale || defaultLocale;
 
-      const [rows, total] = await Promise.all([
-        strapi.db.query(u.product).findMany({
-          where,
-          orderBy: { id: 'desc' },
-          offset: (page - 1) * PAGE_SIZE,
-          limit: PAGE_SIZE,
-          populate: { translations: true, images: true, variants: { populate: { images: true } } },
-        }),
-        strapi.db.query(u.product).count({ where }),
-      ]);
+      // Catalog order (position, never-ordered products last, then id) is sorted here, not in SQL:
+      // databases disagree on where NULL positions go. The rank is over every product.
+      const dedupe = (list: { id: number; position: number | null }[]) => {
+        const seen = new Set<number>();
+        return list.filter((r) => !seen.has(r.id) && !!seen.add(r.id));
+      };
+      const all = sortCatalog(
+        dedupe(await strapi.db.query(u.product).findMany({ select: ['id', 'position'] }))
+      );
+      const rank = new Map(all.map((r, i) => [r.id, i + 1]));
+      const filtered = Object.keys(where).length > 0;
+      const ordered = filtered
+        ? sortCatalog(dedupe(await strapi.db.query(u.product).findMany({ where, select: ['id', 'position'] })))
+        : all;
+      const total = ordered.length;
+      const pageIds = ordered.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE).map((r) => r.id);
+      const fetched: any[] = pageIds.length
+        ? await strapi.db.query(u.product).findMany({
+            where: { id: { $in: pageIds } },
+            populate: { translations: true, images: true, variants: { populate: { images: true } } },
+          })
+        : [];
+      const byId = new Map(fetched.map((p) => [p.id, p]));
+      const rows = pageIds.map((id) => byId.get(id)).filter(Boolean);
 
       const results: ProductListItem[] = rows.map((p: any) => {
         const translations: any[] = p.translations ?? [];
@@ -757,13 +799,40 @@ const EcommerceProductService = ({ strapi }: { strapi: Core.Strapi }) => {
           variantCount: vs.length,
           hasNegativeStock: vs.some((v) => (v.stock ?? 0) < 0),
           active: !!p.active,
+          position: rank.get(p.id) ?? total,
         };
       });
 
       return {
         results,
         pagination: { page, pageSize: PAGE_SIZE, total, pageCount: Math.ceil(total / PAGE_SIZE) },
+        /** How many products the catalog order has (the range of "Move to position"). */
+        catalogTotal: all.length,
       };
+    },
+
+    /**
+     * Moves a product to a 1-based place in the catalog order (past the end: last); the others keep
+     * their relative order. Every product whose place changes is rewritten (`position` = index), so
+     * a never-ordered catalog gets positions. Answers the product's final 1-based place.
+     */
+    async move(id: number, position: unknown): Promise<{ position: number }> {
+      if (!isCatalogPosition(position)) {
+        throw new EcommerceValidationError('Invalid product', [{ path: 'position', code: 'invalid' }]);
+      }
+      const u = uids();
+      return strapi.db.transaction(async () => {
+        const rows: { id: number; position: number | null }[] = await strapi.db
+          .query(u.product)
+          .findMany({ select: ['id', 'position'] });
+        const moved = moveInCatalog(sortCatalog(rows), id, position);
+        if (!moved) throw new EcommerceNotFoundError('Product not found');
+        for (let i = 0; i < moved.length; i += 1) {
+          if (moved[i].position === i) continue;
+          await strapi.db.query(u.product).update({ where: { id: moved[i].id }, data: { position: i } });
+        }
+        return { position: moved.findIndex((r) => r.id === id) + 1 };
+      });
     },
 
     async get(id: number): Promise<ProductDetail> {
@@ -853,6 +922,8 @@ const EcommerceProductService = ({ strapi }: { strapi: Core.Strapi }) => {
         id: p.id,
         active: !!p.active,
         deletable: !usage.product,
+        hsCode: p.hsCode ?? null,
+        originCountry: p.originCountry ?? null,
         translations,
         categoryId,
         categoryPath: path,

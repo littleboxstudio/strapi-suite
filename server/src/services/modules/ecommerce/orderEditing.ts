@@ -83,8 +83,10 @@ import {
   customerDestinationOf,
   deliveryChangeEntry,
   findPickupPoint,
+  findCttPickupPoint,
   hasPickupPointId,
   pointSummary,
+  isCttPoint,
   isPickupMethod,
   isStorePickup,
   nextPickupPoint,
@@ -314,6 +316,10 @@ const EcommerceOrderEditingService = ({ strapi }: { strapi: Core.Strapi }) => {
   const pickupPoints = (): {
     findPoint(postalCode: string, id: string): Promise<PickupPointInput | null>;
   } => service('EcommercePickupPointService');
+  /** The CTT module's own point copy (Ruling 11). */
+  const cttPickupPoints = (): {
+    findPoint(id: string, opts?: { offered?: boolean }): Promise<PickupPointInput | null>;
+  } => service('EcommerceCttPickupPointService');
   const promotions = (): {
     searchLimit(): number;
     loadCandidatesForOrder(p: {
@@ -777,8 +783,9 @@ const EcommerceOrderEditingService = ({ strapi }: { strapi: Core.Strapi }) => {
 
   /**
    * Confirms the point `input` names for `method`. Store pickup: one of the current config's
-   * stores of the customer address's market (`pickupPostalCode` is ignored). Otherwise (DPD
-   * Pickup) the pickup search, which may be a remote call.
+   * stores of the customer address's market (`pickupPostalCode` is ignored). A CTT point service:
+   * an offered point of the module's local copy (Ruling 11). Otherwise (DPD Pickup) the pickup
+   * search, which may be a remote call.
    */
   const searchPoint = async (
     order: any,
@@ -800,6 +807,9 @@ const EcommerceOrderEditingService = ({ strapi }: { strapi: Core.Strapi }) => {
         '',
         'pickupPostalCode'
       );
+    }
+    if (method && isCttPoint(method.providerId, method.serviceId)) {
+      return findCttPickupPoint(cttPickupPoints(), input);
     }
     return findPickupPoint(
       (postalCode, id) => pickupPoints().findPoint(postalCode, id),

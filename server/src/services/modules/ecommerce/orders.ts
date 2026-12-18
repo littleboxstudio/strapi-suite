@@ -84,10 +84,13 @@ import type { PickupStore } from './domain/storePickup';
 import {
   applyPickupPoint,
   findPickupPoint,
+  findCttPickupPoint,
+  isCttPoint,
   isPickupMethod,
   nextPickupPoint,
   isStorePickup,
   type OrderPickupPoint,
+  type PickupPointInput,
 } from './domain/pickupPoints';
 import type { PickupPoint } from './pickupPoints';
 import { normalizeStoreCreditCode } from './storeCredits';
@@ -671,6 +674,10 @@ const EcommerceOrderService = ({ strapi }: { strapi: Core.Strapi }) => {
   const pickupPoints = (): {
     findPoint(postalCode: string, id: string): Promise<PickupPoint | null>;
   } => service('EcommercePickupPointService');
+  /** The CTT module's own point copy (Ruling 11): checkout validates offered points only. */
+  const cttPickupPoints = (): {
+    findPoint(id: string, opts?: { offered?: boolean }): Promise<PickupPointInput | null>;
+  } => service('EcommerceCttPickupPointService');
   const settings = (): {
     findStore(country: string, id: string): Promise<PickupStore | null>;
   } => service('EcommerceSettingsService');
@@ -995,6 +1002,10 @@ const EcommerceOrderService = ({ strapi }: { strapi: Core.Strapi }) => {
         'shippingAddress.postalCode'
       );
       return applyPickupPoint(v.shippingAddress, store);
+    }
+    if (isCttPoint(v.providerId, v.serviceId)) {
+      // A CTT point of the module's local copy, as offered (spec 5.3): no call to CTT.
+      return applyPickupPoint(v.shippingAddress, await findCttPickupPoint(cttPickupPoints(), input));
     }
     const point = await findPickupPoint(
       (postalCode, id) => pickupPoints().findPoint(postalCode, id),

@@ -103,6 +103,7 @@ const EVENT_FOR: Record<NotificationTemplateType, DomainEvent> = {
   }),
   FULL_SHIPMENT: event('SHIPMENT_CREATED', { shipmentId: 5, full: true, notify: true, pending: [] }),
   TRACKING_UPDATED: event('SHIPMENT_TRACKING_UPDATED', { shipmentId: 5 }),
+  DELIVERY_STATUS_UPDATED: event('SHIPMENT_STATUS_CHANGED', { shipmentId: 5, status: 'ON_HOLD', reason: null }),
   READY_FOR_PICKUP: event('SHIPMENT_CREATED', {
     shipmentId: 5,
     full: true,

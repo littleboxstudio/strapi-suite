@@ -5,6 +5,7 @@ import { useNotification } from '@strapi/strapi/admin';
 import {
   Box,
   Button,
+  Checkbox,
   Field,
   Flex,
   IconButton,
@@ -37,6 +38,14 @@ import {
   showsAsRequired,
 } from '../../utils/integrationForm';
 import type { IntegrationView, LookupResult, ProviderField } from '../../settingsTypes';
+import {
+  CTT_EXPRESSO_ID,
+  CTT_POINT_TYPES,
+  cttFieldErrorId,
+  formatCttPointTypes,
+  parseCttPointTypes,
+  validateCttConfigForm,
+} from '../../utils/cttServicesForm';
 import { FieldHelpModal } from './FieldHelpModal';
 import { FilteredMarkets, MarketPicker, MarketRow } from './MarketPicker';
 
@@ -261,7 +270,10 @@ const IntegrationConfigModal = ({
 
   const save = async () => {
     if (saving) return;
-    const local = validateIntegrationForm(integration.fields, values, integration.active);
+    const local = {
+      ...validateIntegrationForm(integration.fields, values, integration.active),
+      ...(integration.id === CTT_EXPRESSO_ID ? validateCttConfigForm(values) : {}),
+    };
     if (Object.keys(local).length) {
       setErrors(local);
       toggleNotification({ type: 'warning', message: t('ecommerce.settings.errors.fix') });
@@ -295,6 +307,10 @@ const IntegrationConfigModal = ({
       setSaving(false);
     }
   };
+
+  /** CTT Expresso's point types: checkboxes stored as a comma list (`"8,9,3,4"`). */
+  const isCttPointTypes = (field: ProviderField) =>
+    integration.id === CTT_EXPRESSO_ID && field.key === 'pointTypes';
 
   const fieldInput = (field: ProviderField) => {
     const value = values[field.key];
@@ -341,6 +357,31 @@ const IntegrationConfigModal = ({
             </SingleSelectOption>
           ))}
         </SingleSelect>
+      );
+    }
+
+    if (isCttPointTypes(field)) {
+      const text = typeof value === 'string' ? value : '';
+      const chosen = text.trim() === '' ? [] : parseCttPointTypes(text);
+      return (
+        <Flex gap={4} wrap="wrap" paddingTop={2}>
+          {CTT_POINT_TYPES.map((type) => (
+            <Checkbox
+              key={type}
+              checked={chosen.includes(type)}
+              onCheckedChange={(next: boolean | 'indeterminate') =>
+                setValue(
+                  field.key,
+                  formatCttPointTypes(
+                    next === true ? [...chosen, type] : chosen.filter((c) => c !== type)
+                  )
+                )
+              }
+            >
+              {`${t(`ecommerce.settings.ctt.pointTypes.${type}`)} (${type})`}
+            </Checkbox>
+          ))}
+        </Flex>
       );
     }
 
@@ -622,7 +663,11 @@ const IntegrationConfigModal = ({
                     required={showsAsRequired(field)}
                     error={
                       errors[field.key]
-                        ? t(`ecommerce.settings.errors.${errors[field.key]}`)
+                        ? t(
+                            integration.id === CTT_EXPRESSO_ID
+                              ? cttFieldErrorId(field.key, errors[field.key])
+                              : `ecommerce.settings.errors.${errors[field.key]}`
+                          )
                         : undefined
                     }
                     hint={secretHint(field)}

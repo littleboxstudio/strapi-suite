@@ -4,6 +4,13 @@ import { MAX_PICKUP_POINT_ID_LENGTH } from './storefront/limits';
 import { STORE_ID_RE, STORE_PICKUP_ID, STORE_PICKUP_SERVICE_ID } from './storePickup';
 import { shippingDestination, type ShippingCountry, type ShippingDestination } from './shippingCountries';
 import { readShippingLines } from './shippingLines';
+import { CTT_EXPRESSO_ID, isCttPointService } from './cttServices';
+
+/**
+ * The kind of a point that is not recognised by its id alone (Ruling 11): CTT points carry
+ * `kind: 'CTT'`. Points stored before CTT (DPD points, stores) have no kind.
+ */
+export type PickupPointKind = 'CTT';
 
 /** A pickup point as the pickup service returns it (spec 5.1); `openingHours` is not stored. */
 export type PickupPointInput = {
@@ -14,6 +21,8 @@ export type PickupPointInput = {
   postalCode: string;
   city: string;
   country: string;
+  /** CTT points only (Ruling 11); DPD points and stores have none. */
+  kind?: PickupPointKind;
 };
 
 /**
@@ -29,6 +38,8 @@ export type OrderPickupPoint = {
   postalCode: string;
   city: string;
   country: string;
+  /** CTT points only (Ruling 11): a CTT PuP ID is told apart from a DPD id by this, not by its shape. */
+  kind?: PickupPointKind;
   customerAddress: Address;
 };
 
@@ -44,23 +55,45 @@ export const isDpdPickup = (providerId: unknown, serviceId: unknown): boolean =>
 export const isStorePickup = (providerId: unknown, serviceId: unknown): boolean =>
   providerId === STORE_PICKUP_ID && serviceId === STORE_PICKUP_SERVICE_ID;
 
-/**
- * Whether a shipping method delivers to a stored point (store pickup ruling 2): DPD Pickup or
- * Store pickup. What is specific to each (search, carrier request) uses the functions above.
- */
-export const isPickupMethod = (providerId: unknown, serviceId: unknown): boolean =>
-  isDpdPickup(providerId, serviceId) || isStorePickup(providerId, serviceId);
+/** Whether a shipping method is a CTT point service (a CTT point from the module's copy, Ruling 11). */
+export const isCttPoint = (providerId: unknown, serviceId: unknown): boolean =>
+  providerId === CTT_EXPRESSO_ID && typeof serviceId === 'string' && isCttPointService(serviceId);
 
 /**
- * Whether two methods take the same kind of point (both DPD Pickup or both Store pickup): only
- * then can a stored point be kept when the order's method changes.
+ * Whether a shipping method delivers to a stored point (store pickup ruling 2): DPD Pickup, Store
+ * pickup or a CTT point service. What is specific to each (search, carrier request) uses the
+ * functions above.
  */
-export const samePickupKind = (
-  a: { providerId?: unknown; serviceId?: unknown } | null | undefined,
-  b: { providerId?: unknown; serviceId?: unknown } | null | undefined
-): boolean =>
-  (isDpdPickup(a?.providerId, a?.serviceId) && isDpdPickup(b?.providerId, b?.serviceId)) ||
-  (isStorePickup(a?.providerId, a?.serviceId) && isStorePickup(b?.providerId, b?.serviceId));
+export const isPickupMethod = (providerId: unknown, serviceId: unknown): boolean =>
+  isDpdPickup(providerId, serviceId) || isStorePickup(providerId, serviceId) || isCttPoint(providerId, serviceId);
+
+type MethodLike = { providerId?: unknown; serviceId?: unknown } | null | undefined;
+
+/** The kind of point a method takes; null for a method without a point. */
+const methodPointKind = (m: MethodLike): 'DPD' | 'STORE' | 'CTT' | null =>
+  isDpdPickup(m?.providerId, m?.serviceId)
+    ? 'DPD'
+    : isStorePickup(m?.providerId, m?.serviceId)
+      ? 'STORE'
+      : isCttPoint(m?.providerId, m?.serviceId)
+        ? 'CTT'
+        : null;
+
+/**
+ * The kind of a stored point: CTT by its `kind`, a store by its id, else DPD (every point stored
+ * before CTT that is not a store).
+ */
+const storedPointKind = (p: { id?: unknown; kind?: unknown }): 'DPD' | 'STORE' | 'CTT' =>
+  p.kind === 'CTT' ? 'CTT' : isStorePointId(p.id) ? 'STORE' : 'DPD';
+
+/**
+ * Whether two methods take the same kind of point (both DPD Pickup, both Store pickup or both
+ * CTT point services): only then can a stored point be kept when the order's method changes.
+ */
+export const samePickupKind = (a: MethodLike, b: MethodLike): boolean => {
+  const kind = methodPointKind(a);
+  return kind !== null && kind === methodPointKind(b);
+};
 
 /**
  * Spec 5.2: the delivery address becomes the point's (company = point name; address, postal
@@ -92,6 +125,7 @@ export const applyPickupPoint = (
       postalCode: point.postalCode,
       city: point.city,
       country: point.country,
+      ...(point.kind ? { kind: point.kind } : {}),
       customerAddress: { ...customerAddress },
     },
   };
@@ -124,11 +158,14 @@ export const nextPickupPoint = (order: any): OrderPickupPoint | null => {
     .find((l) => l.pickupPoint && samePickupKind(l, method));
   if (line?.pickupPoint) {
     const customer = customerAddressOf(order);
-    return customer ? { ...line.pickupPoint, customerAddress: customer } : null;
+    if (!customer) return null;
+    // A line keeps public fields only; its CTT point gets its kind back from the method.
+    const kind = methodPointKind(method) === 'CTT' ? { kind: 'CTT' as const } : {};
+    return { ...line.pickupPoint, ...kind, customerAddress: customer };
   }
   // The order's own point, only of the method's kind (it may be of another kind once shipped).
   const own = readPickupPoint(order);
-  return own && isStorePointId(own.id) === isStorePickup(method.providerId, method.serviceId) ? own : null;
+  return own && storedPointKind(own) === methodPointKind(method) ? own : null;
 };
 
 /** Whether a point id is a store's (`st_` + 10 characters, made by the store pickup settings). */
@@ -226,4 +263,23 @@ export const findPickupPoint = async <P extends PickupPointInput>(
   }
   if (!point) throw refuse('pickupPointId', 'PICKUP_POINT_INVALID');
   return point;
+};
+
+/**
+ * Confirms the CTT point `input` names (Ruling 11) against the module's local copy, as offered
+ * (configured types, not on vacation, integration present): no call to CTT. The id rules and
+ * codes are `findPickupPoint`'s; `pickupPostalCode` plays no part (a point is found by its id).
+ * The point comes back with `kind: 'CTT'`, so a stored CTT point is never taken for a DPD one.
+ */
+export const findCttPickupPoint = async (
+  ctt: { findPoint(id: string, opts?: { offered?: boolean }): Promise<PickupPointInput | null> },
+  input: PickupSelection | null | undefined
+): Promise<PickupPointInput> => {
+  const point = await findPickupPoint(
+    async (_postalCode, id) => ctt.findPoint(id, { offered: true }),
+    { pickupPointId: input?.pickupPointId },
+    '',
+    'pickupPostalCode'
+  );
+  return { ...point, kind: 'CTT' };
 };

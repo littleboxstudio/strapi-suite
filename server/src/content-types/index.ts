@@ -45,6 +45,9 @@ import EcommerceCheckoutSessionSchema from './modules/ecommerce/checkout-session
 import EcommerceCustomerSessionSchema from './modules/ecommerce/customer-session';
 import EcommerceCustomerTokenSchema from './modules/ecommerce/customer-token';
 import EcommerceCronRunSchema from './modules/ecommerce/cron-run';
+import EcommerceCttDocumentSchema from './modules/ecommerce/ctt-document';
+import EcommerceCttPickupPointSchema from './modules/ecommerce/ctt-pickup-point';
+import EcommerceCttHandoverSchema from './modules/ecommerce/ctt-handover';
 import EcommerceCustomerEventSchema from './modules/ecommerce/customer-event';
 import EcommercePaymentMethodSuggestionSchema from './modules/ecommerce/payment-method-suggestion';
 import EcommerceProductCategorySchema from './modules/ecommerce/product-category';
@@ -105,6 +108,9 @@ export default {
   "ltb-st-module-ecommerce-customer-session": EcommerceCustomerSessionSchema,
   "ltb-st-module-ecommerce-customer-token": EcommerceCustomerTokenSchema,
   "ltb-st-module-ecommerce-cron-run": EcommerceCronRunSchema,
+  "ltb-st-module-ecommerce-ctt-document": EcommerceCttDocumentSchema,
+  "ltb-st-module-ecommerce-ctt-pickup-point": EcommerceCttPickupPointSchema,
+  "ltb-st-module-ecommerce-ctt-handover": EcommerceCttHandoverSchema,
   "ltb-st-module-ecommerce-customer-event": EcommerceCustomerEventSchema,
   "ltb-st-module-ecommerce-payment-method-suggestion": EcommercePaymentMethodSuggestionSchema,
   "ltb-st-module-ecommerce-product-category": EcommerceProductCategorySchema,

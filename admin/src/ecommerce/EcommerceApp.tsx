@@ -17,6 +17,7 @@ import { CategoryEditPage } from './pages/organization/CategoryEditPage';
 import { CollectionListPage } from './pages/organization/CollectionListPage';
 import { CollectionEditPage } from './pages/organization/CollectionEditPage';
 import { TagsPage } from './pages/organization/TagsPage';
+import { CttHandoverPage } from './pages/ctt/CttHandoverPage';
 
 const EcommerceApp = () => (
   <EcommerceLayout>
@@ -37,6 +38,7 @@ const EcommerceApp = () => (
       <Route path="orders/:id" element={<OrderDetailPage />} />
       <Route path="customers" element={<CustomerListPage />} />
       <Route path="customers/:id" element={<CustomerDetailPage />} />
+      <Route path="ctt" element={<CttHandoverPage />} />
       <Route path="promotions" element={<PromotionListPage />} />
       <Route path="promotions/new" element={<PromotionEditPage />} />
       <Route path="promotions/:id" element={<PromotionEditPage />} />

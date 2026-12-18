@@ -102,6 +102,15 @@ const EcommerceProductController = ({ strapi }: { strapi: Core.Strapi }) => {
       }
     },
 
+    /** Body: { position } (1-based; past the end: last). Answers the final { position }. */
+    async move(ctx: any) {
+      try {
+        ctx.body = await products().move(toId(ctx), ctx.request.body?.position);
+      } catch (err) {
+        return handleDomainError(ctx, err);
+      }
+    },
+
     async setVariantActive(ctx: any) {
       const active = ctx.request.body?.active;
       if (typeof active !== 'boolean') return ctx.badRequest('active must be a boolean');

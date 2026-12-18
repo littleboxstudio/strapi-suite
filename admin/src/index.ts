@@ -22,6 +22,7 @@ import { EcommerceSettingsGatewayHttp } from "./ecommerce/gateways/ecommerceSett
 import { EcommerceOrdersGatewayHttp } from "./ecommerce/gateways/ecommerceOrdersGateway";
 import { EcommercePromotionsGatewayHttp } from "./ecommerce/gateways/ecommercePromotionsGateway";
 import { EcommerceOrganizationGatewayHttp } from './ecommerce/gateways/ecommerceOrganizationGateway';
+import { EcommerceCttGatewayHttp } from './ecommerce/gateways/ecommerceCttGateway';
 import { DuplicateGatewayHttp } from './duplicate/gateway';
 import Mediator from './core/mediator/mediator';
 import PageAttributesBox from './components/PageAttributesBox';
@@ -311,6 +312,7 @@ export default {
     Registry.getInstance().provide("ecommerceOrdersGateway", new EcommerceOrdersGatewayHttp());
     Registry.getInstance().provide("ecommercePromotionsGateway", new EcommercePromotionsGatewayHttp());
     Registry.getInstance().provide("ecommerceOrganizationGateway", new EcommerceOrganizationGatewayHttp());
+    Registry.getInstance().provide("ecommerceCttGateway", new EcommerceCttGatewayHttp());
     Registry.getInstance().provide("duplicateGateway", new DuplicateGatewayHttp());
     app.getPlugin('content-manager').apis.addEditViewSidePanel([
       PageAttributesBox,

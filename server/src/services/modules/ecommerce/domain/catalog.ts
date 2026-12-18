@@ -1,5 +1,6 @@
 import sanitizeHtml from 'sanitize-html';
 import { validateOptions, type OptionInput } from './productOptions';
+import { isCountry } from './shippingCountries';
 
 export type VariantInput = {
   id?: number;
@@ -52,6 +53,12 @@ export type ProductInput = {
   tagNames?: string[];
   /** The full set of MANUAL collections the product belongs to (automated ones are computed). */
   collectionIds?: number[];
+  /**
+   * Customs data (spec 10), generic and optional: the HS code (6–10 digits) and the ISO-2 country of
+   * origin. Omitted = unchanged on update (null on create); null or blank clears.
+   */
+  hsCode?: string | null;
+  originCountry?: string | null;
 };
 
 /** `string` attributes are varchar(255). */
@@ -80,7 +87,8 @@ export type FieldError = {
     | 'options_required'
     | 'unknown'
     | 'automated_collection'
-    | 'too_many';
+    | 'too_many'
+    | 'invalid';
 };
 
 export function slugify(text: string): string {
@@ -123,6 +131,39 @@ export function isEmptyProductTranslation(
   return isBlank(t?.name) && isBlank(t?.shortDescription) && isBlankHtml(t?.description);
 }
 
+/**
+ * The stored HS code: digits only (spaces and dots, as in `6109.10.00`, are dropped), 6 to 10 of
+ * them. Absent or blank → null; anything else → false (invalid).
+ */
+export function normalizeHsCode(value: unknown): string | null | false {
+  if (value === null || value === undefined) return null;
+  if (typeof value !== 'string') return false;
+  const code = value.replace(/[\s.]/g, '');
+  if (code === '') return null;
+  return /^\d{6,10}$/.test(code) ? code : false;
+}
+
+/** The stored country of origin: a known ISO-2 code, upper-cased. Absent or blank → null; else false. */
+export function normalizeOriginCountry(value: unknown): string | null | false {
+  if (value === null || value === undefined) return null;
+  if (typeof value !== 'string') return false;
+  const country = value.trim().toUpperCase();
+  if (country === '') return null;
+  return isCountry(country) ? country : false;
+}
+
+/** Errors of the customs fields present in `input` (`hsCode`, `originCountry`: `invalid`). */
+export function validateCustomsFields(input: Pick<ProductInput, 'hsCode' | 'originCountry'>): FieldError[] {
+  const errors: FieldError[] = [];
+  if (input.hsCode !== undefined && normalizeHsCode(input.hsCode) === false) {
+    errors.push({ path: 'hsCode', code: 'invalid' });
+  }
+  if (input.originCountry !== undefined && normalizeOriginCountry(input.originCountry) === false) {
+    errors.push({ path: 'originCountry', code: 'invalid' });
+  }
+  return errors;
+}
+
 export function validateProductInput(input: ProductInput, defaultLocale: string): FieldError[] {
   const errors: FieldError[] = [];
 
@@ -141,6 +182,7 @@ export function validateProductInput(input: ProductInput, defaultLocale: string)
   }
 
   errors.push(...validateOrganizationFields(input));
+  errors.push(...validateCustomsFields(input));
 
   const variants = input.variants ?? [];
   if (variants.length === 0) {

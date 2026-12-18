@@ -57,6 +57,9 @@ export type ProductInput = {
   tagNames?: string[];
   /** The full set of MANUAL collections. */
   collectionIds?: number[];
+  /** Customs data (spec 10): HS code (6–10 digits) and ISO-2 country of origin; null clears. */
+  hsCode?: string | null;
+  originCountry?: string | null;
 };
 
 export type ProductListFilters = {
@@ -88,7 +91,8 @@ export type FieldError = {
     | 'options_required'
     | 'unknown'
     | 'automated_collection'
-    | 'too_many';
+    | 'too_many'
+    | 'invalid';
 };
 
 export type ImageRecord = {
@@ -114,6 +118,8 @@ export type ProductListItem = {
   variantCount: number;
   hasNegativeStock: boolean;
   active: boolean;
+  /** 1-based rank in the catalog order of all products (also when searching). */
+  position: number;
 };
 
 export type ProductDetail = Omit<
@@ -154,6 +160,8 @@ export type ProductListParams = { page?: number; search?: string; locale?: strin
 export type ProductListResult = {
   results: ProductListItem[];
   pagination: Record<string, any>;
+  /** How many products the catalog order has (the range of "Move to position"). */
+  catalogTotal: number;
 };
 
 export type TranslateInput = {

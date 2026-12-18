@@ -52,6 +52,15 @@ import {
 } from './domain/dpdServices';
 import { DPD_PORTUGAL_ID } from './providers/definitions/dpd-portugal';
 import {
+  CTT_EXPRESSO_ID,
+  CTT_SERVICE_IDS,
+  CttServices,
+  anyCttServiceActive,
+  cttActivationIssues,
+  normalizeCttServices,
+  readCttServices,
+} from './domain/cttServices';
+import {
   PickupStore,
   STORE_PICKUP_ID,
   StorePickupConfig,
@@ -63,6 +72,14 @@ import {
 } from './domain/storePickup';
 import type { StoreLogoFile } from './images';
 import { DEFAULT_CURRENCY, isSupportedCurrency } from './domain/currency';
+import { isSafeCttUrl } from './providers/carriers/ctt/soap';
+
+/** CTT's base URL carries the credentials: blank is the required check's; anything else must be safe. */
+const cttBaseUrlIssues = (config: Record<string, unknown>): ValidationIssue[] => {
+  const url = config.baseUrl;
+  if (url === undefined || url === null || (typeof url === 'string' && url.trim() === '')) return [];
+  return isSafeCttUrl(url) ? [] : [{ path: 'config.baseUrl', code: 'invalid' }];
+};
 
 const AREA = 'settings';
 const RUNTIME_TTL_MS = 60_000;
@@ -511,6 +528,8 @@ const EcommerceSettingsService = ({ strapi }: { strapi: Core.Strapi }) => {
       ...configWithDefaults(def, row?.config ?? null),
       // DPD services are stored next to the fields (saved by `saveDpdServices`).
       ...(def.id === DPD_PORTUGAL_ID ? { services: readDpdServices(row?.config?.services) } : {}),
+      // CTT services likewise (saved by `saveCttServices`).
+      ...(def.id === CTT_EXPRESSO_ID ? { services: readCttServices(row?.config?.services) } : {}),
       // The store pickup config likewise (saved by `saveStorePickup`).
       ...(def.id === STORE_PICKUP_ID ? { storePickup: readStorePickup(row?.config?.storePickup) } : {}),
     },
@@ -793,6 +812,10 @@ const EcommerceSettingsService = ({ strapi }: { strapi: Core.Strapi }) => {
           )
         );
       }
+      if (def.id === CTT_EXPRESSO_ID && row?.active) {
+        issues.push(...cttActivationIssues(readCttServices(row.config?.services)));
+      }
+      if (def.id === CTT_EXPRESSO_ID) issues.push(...cttBaseUrlIssues(configWithDefaults(def, nextConfig)));
       if (def.id === STORE_PICKUP_ID && row?.active) {
         // An active store pickup integration must keep a served country.
         issues.push(
@@ -820,6 +843,7 @@ const EcommerceSettingsService = ({ strapi }: { strapi: Core.Strapi }) => {
       }
       // Not a field: the DPD services are saved by `saveDpdServices` and kept here.
       if (def.id === DPD_PORTUGAL_ID && row?.config?.services !== undefined) config.services = row.config.services;
+      if (def.id === CTT_EXPRESSO_ID && row?.config?.services !== undefined) config.services = row.config.services;
       // Likewise the store pickup config, saved by `saveStorePickup`.
       if (def.id === STORE_PICKUP_ID && row?.config?.storePickup !== undefined) {
         config.storePickup = row.config.storePickup;
@@ -877,6 +901,10 @@ const EcommerceSettingsService = ({ strapi }: { strapi: Core.Strapi }) => {
               (k) => values[k] !== undefined
             )
           );
+        }
+        if (def.id === CTT_EXPRESSO_ID) {
+          issues.push(...cttActivationIssues(readCttServices(row?.config?.services)));
+          issues.push(...cttBaseUrlIssues(configWithDefaults(def, row?.config ?? null)));
         }
         if (def.id === STORE_PICKUP_ID) {
           issues.push(
@@ -1033,6 +1061,15 @@ const EcommerceSettingsService = ({ strapi }: { strapi: Core.Strapi }) => {
                 }
               }
               check(def.name, merged, listed);
+            } else if (def.id === CTT_EXPRESSO_ID) {
+              const services = readCttServices(row.config.services);
+              const merged: ShippingRates = {};
+              for (const id of CTT_SERVICE_IDS) {
+                for (const [country, rates] of Object.entries(services[id].rates)) {
+                  merged[country] = { base: rates.base, zones: { ...(merged[country]?.zones ?? {}), ...rates.zones } };
+                }
+              }
+              check(def.name, merged, listed);
             } else if (def.id === STORE_PICKUP_ID) {
               const pickup = readStorePickup(row.config.storePickup);
               check(def.name, pickup.rates, [...listed, ...Object.keys(pickup.stores)]);
@@ -1125,6 +1162,67 @@ const EcommerceSettingsService = ({ strapi }: { strapi: Core.Strapi }) => {
         if (issues.length) throw new EcommerceValidationError('Invalid settings', issues);
       }
       const active = wasActive && anyActive;
+
+      const q = strapi.db.query(uids().integration);
+      const editorId = userId === undefined ? null : String(userId);
+      if (row) {
+        await q.update({
+          where: { id: row.id },
+          data: { config: { ...(row.config ?? {}), services }, active, editorId },
+        });
+      } else {
+        await q.create({
+          data: {
+            providerId: def.id,
+            category: def.category,
+            active: false,
+            config: { services },
+            secrets: {},
+            editorId,
+          },
+        });
+      }
+      invalidate();
+
+      await audit({
+        area: AREA,
+        action: 'integration.update',
+        targetId: def.id,
+        userId: userId === undefined ? undefined : String(userId),
+        details: { changedFields: ['services'] },
+      });
+      if (wasActive && !active) {
+        await audit({
+          area: AREA,
+          action: 'integration.deactivate',
+          targetId: def.id,
+          userId: userId === undefined ? undefined : String(userId),
+        });
+      }
+      return { services, active };
+    },
+
+    /** The CTT Expresso services as stored (defaults before the first save). */
+    async getCttServices(): Promise<CttServices> {
+      return readCttServices((await findRow(CTT_EXPRESSO_ID))?.config?.services);
+    },
+
+    /**
+     * Saves the CTT Expresso services (spec 3). With no active service the integration is turned
+     * off, as with DPD.
+     */
+    async saveCttServices(
+      input: unknown,
+      userId?: string | number
+    ): Promise<{ services: CttServices; active: boolean }> {
+      const def = requireDefinition(CTT_EXPRESSO_ID);
+      const row = await findRow(CTT_EXPRESSO_ID);
+      const errors: ValidationIssue[] = [];
+      const services = normalizeCttServices(input, (await getStoreSettings()).shippingCountries, errors);
+      if (errors.length) throw new EcommerceValidationError('Invalid settings', errors);
+
+      const wasActive = row?.active ?? false;
+      const active = wasActive && anyCttServiceActive(services);
 
       const q = strapi.db.query(uids().integration);
       const editorId = userId === undefined ? null : String(userId);

@@ -536,10 +536,15 @@ const OrderCreatePage = () => {
     clearShippingErrors();
   };
 
-  /** A duplicate's DPD point is kept only when a search of its postal code still finds it. */
-  const checkDuplicatePoint = async (pickup: PickupSelection) => {
+  /**
+   * A duplicate's DPD or CTT point is kept only when a search of its postal code (the carrier's own
+   * search, by `providerId`) still finds it.
+   */
+  const checkDuplicatePoint = async (pickup: PickupSelection, providerId: string | undefined) => {
     try {
-      const found = (await new SearchPickupPoints().execute(pickup.postalCode)).find((p) => p.id === pickup.point.id);
+      const found = (await new SearchPickupPoints().execute(pickup.postalCode, providerId)).find(
+        (p) => p.id === pickup.point.id
+      );
       setForm((f) => {
         const first = f.shippingLines[0];
         if (first?.pickup?.point.id !== pickup.point.id) return f;
@@ -603,7 +608,7 @@ const OrderCreatePage = () => {
           setForm((f) => (f.shippingLines.length ? f : { ...f, shippingLines: [line] }));
         }
         if (restored.notice) setNotices((n) => ({ ...n, shipping: restored.notice }));
-        if (restored.checkPoint && restored.pickup) checkDuplicatePoint(restored.pickup);
+        if (restored.checkPoint && restored.pickup) checkDuplicatePoint(restored.pickup, restored.shipping?.providerId);
       } catch {
         toggleNotification({ type: 'danger', message: t('ecommerce.orders.shipping.error') });
       }

@@ -424,57 +424,6 @@ describe('EcommerceSettingsService — Stripe return paths', () => {
   });
 });
 
-describe('EcommerceSettingsService — carrier countries', () => {
-  afterEach(() => __resetRegistryForTests());
-  const CTT = {
-    config: { clientId: 'c', contractNumber: 'n', username: 'u' },
-    secrets: { password: 'ctt-password-1' },
-  };
-  const withMarkets = async () => {
-    const ctx = makeStrapi();
-    await ctx.service.updateStoreSettings({ shippingCountries: C('PT', 'ES') });
-    return ctx;
-  };
-
-  it('stores unique country codes in the order received', async () => {
-    const { service } = await withMarkets();
-    const view = await service.updateIntegration('ctt-expresso', { config: { countries: ['ES', 'PT', 'ES'] } });
-    expect(view.config.countries).toEqual(['ES', 'PT']);
-    expect((await service.getRuntime('ctt-expresso'))!.config.countries).toEqual(['ES', 'PT']);
-  });
-
-  it('rejects countries that are not shipping countries, active or not', async () => {
-    const { service } = await withMarkets();
-    const err: any = await service.updateIntegration('ctt-expresso', { config: { countries: ['DE'] } }).catch((e) => e);
-    expect(err).toBeInstanceOf(EcommerceValidationError);
-    expect(err.errors).toEqual([{ path: 'config.countries', code: 'invalid_country' }]);
-    const bad: any = await service.updateIntegration('ctt-expresso', { config: { countries: ['pt'] } }).catch((e) => e);
-    expect(bad.errors).toEqual([{ path: 'config.countries', code: 'invalid_country' }]);
-  });
-
-  it('activating CTT requires at least one country', async () => {
-    const { service } = await withMarkets();
-    await service.updateIntegration('ctt-expresso', CTT);
-    const err: any = await service.setActive('ctt-expresso', true).catch((e) => e);
-    expect(err).toBeInstanceOf(EcommerceValidationError);
-    expect(err.errors).toEqual([{ path: 'config.countries', code: 'required' }]);
-    await service.updateIntegration('ctt-expresso', { config: { countries: ['PT'] } });
-    expect((await service.setActive('ctt-expresso', true)).active).toBe(true);
-  });
-
-  it('countries are required like any other field: saving without them only fails while active', async () => {
-    const { service } = await withMarkets();
-    const saved = await service.updateIntegration('ctt-expresso', { ...CTT, config: { ...CTT.config, countries: [] } });
-    expect(saved.config.countries).toEqual([]);
-    await service.updateIntegration('ctt-expresso', { config: { countries: ['PT'] } });
-    await service.setActive('ctt-expresso', true);
-    const err: any = await service.updateIntegration('ctt-expresso', { config: { countries: [] } }).catch((e) => e);
-    expect(err).toBeInstanceOf(EcommerceValidationError);
-    expect(err.errors).toEqual([{ path: 'config.countries', code: 'required' }]);
-    expect((await service.getRuntime('ctt-expresso'))!.config.countries).toEqual(['PT']);
-  });
-});
-
 describe('EcommerceSettingsService — store settings', () => {
   it('returns defaults when nothing is stored', async () => {
     const { service } = makeStrapi();
@@ -717,10 +666,10 @@ describe('EcommerceSettingsService — store settings', () => {
     expect(res.shippingCountries[0].zones).toEqual(['PT-MADEIRA', 'PT-AZORES']);
   });
 
-  it('removing a country still used by a CTT integration fails with the provider name', async () => {
+  it('removing a country still used by a CTT service rate fails with the provider name', async () => {
     const { service } = makeStrapi();
     await service.updateStoreSettings({ shippingCountries: C('PT', 'ES') });
-    await service.updateIntegration('ctt-expresso', { config: { countries: ['PT'] } });
+    await service.saveCttServices({ EM_2_DIAS: { rates: { PT: [{ upTo: null, price: 500 }] } } });
     const err: any = await service.updateStoreSettings({ shippingCountries: C('ES') }).catch((e) => e);
     expect(err.errors).toEqual([{ path: 'shippingCountries.PT', code: 'COUNTRY_IN_USE', detail: 'CTT Expresso' }]);
     expect((await service.getStoreSettings()).shippingCountries).toEqual(C('PT', 'ES'));

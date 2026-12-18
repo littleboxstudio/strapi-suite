@@ -18,6 +18,7 @@ export default interface EcommerceProductGateway {
   fetchLocales(): Promise<EcommerceLocales>;
   fetchProducts(params: ProductListParams): Promise<ProductListResult>;
   fetchProduct(id: number): Promise<ProductDetail>;
+  moveProduct(id: number, position: number): Promise<{ position: number }>;
   createProduct(input: ProductInput): Promise<{ id: number }>;
   updateProduct(id: number, input: ProductInput): Promise<void>;
   deleteProduct(id: number): Promise<void>;
@@ -50,6 +51,10 @@ export class EcommerceProductGatewayHttp implements EcommerceProductGateway {
 
   async fetchProduct(id: number): Promise<ProductDetail> {
     return this.httpClient.get(`${this.base}/products/${id}`);
+  }
+
+  async moveProduct(id: number, position: number): Promise<{ position: number }> {
+    return this.httpClient.put(`${this.base}/products/${id}/position`, { position });
   }
 
   async createProduct(input: ProductInput): Promise<{ id: number }> {

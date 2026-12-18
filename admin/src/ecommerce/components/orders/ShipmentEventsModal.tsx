@@ -50,7 +50,11 @@ const ShipmentEventsModal = ({ shipment, onClose }: Props) => {
                   </Td>
                   <Td style={{ maxWidth: 320 }}>
                     <Typography textColor="neutral700" style={WRAP}>
-                      {e.description || '—'}
+                      {e.type === 'STATE_CHANGED' && e.code
+                        ? [t(`ecommerce.orders.shipments.deliveryState.${e.code}`, undefined, e.code), e.description]
+                            .filter(Boolean)
+                            .join(' — ')
+                        : [e.description, e.location].filter(Boolean).join(' · ') || '—'}
                     </Typography>
                   </Td>
                   <Td>

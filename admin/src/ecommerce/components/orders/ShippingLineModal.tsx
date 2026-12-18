@@ -28,6 +28,7 @@ import {
   orderPointKept,
   pickupErrorId,
   pickupNeeded,
+  pickupTextId,
   pickupSelectionInput,
   storeChoices,
 } from '../../utils/pickupPoints';
@@ -377,11 +378,12 @@ const ShippingLineModal = ({ order, mode, line, onClose, onSaved, recalculation 
                     {/* DPD Pickup: only the point the order keeps unless another is chosen. */}
                     {!stores && pickup === 'OPTIONAL' && orderPoint && (
                       <Typography variant="pi" textColor="neutral600">
-                        {t('ecommerce.orders.pickup.keep', { name: orderPoint.name, id: orderPoint.id })}
+                        {t(pickupTextId('keep', option?.providerId), { name: orderPoint.name, id: orderPoint.id })}
                       </Typography>
                     )}
                     <PickupPointPicker
                       stores={stores}
+                      providerId={option?.providerId}
                       hint={
                         pickup === 'OPTIONAL' && orderPoint
                           ? t('ecommerce.orders.pickup.store.keep', { name: orderPoint.name })

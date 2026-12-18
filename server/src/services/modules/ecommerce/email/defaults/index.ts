@@ -6,6 +6,7 @@ import supplementaryPayment from './supplementaryPayment';
 import partialShipment from './partialShipment';
 import fullShipment from './fullShipment';
 import trackingUpdated from './trackingUpdated';
+import * as deliveryStatusUpdated from './deliveryStatusUpdated';
 import readyForPickup from './readyForPickup';
 import deliveryConfirmation from './deliveryConfirmation';
 import cancellation from './cancellation';
@@ -34,6 +35,7 @@ export const DEFAULT_TEMPLATES: Record<EmailTemplateType, DefaultTemplate> = {
   PARTIAL_SHIPMENT: partialShipment,
   FULL_SHIPMENT: fullShipment,
   TRACKING_UPDATED: trackingUpdated,
+  DELIVERY_STATUS_UPDATED: deliveryStatusUpdated.en,
   READY_FOR_PICKUP: readyForPickup,
   DELIVERY_CONFIRMATION: deliveryConfirmation,
   CANCELLATION: cancellation,
@@ -54,6 +56,7 @@ export const DEFAULT_TEMPLATES: Record<EmailTemplateType, DefaultTemplate> = {
 
 /** Built-in Portuguese (pt-PT) templates; types without one fall back to English. */
 const PT_TEMPLATES: Partial<Record<EmailTemplateType, DefaultTemplate>> = {
+  DELIVERY_STATUS_UPDATED: deliveryStatusUpdated.pt,
   ACCOUNT_VERIFICATION: accountVerification.pt,
   PASSWORD_RESET: passwordReset.pt,
   PASSWORD_CHANGED: passwordChanged.pt,

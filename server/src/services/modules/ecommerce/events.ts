@@ -16,6 +16,8 @@ export type DomainEventType =
   | 'SHIPMENT_CREATED'
   | 'SHIPMENT_DELIVERED'
   | 'SHIPMENT_TRACKING_UPDATED'
+  /** A shipment's `deliveryState` entered a notified state (spec 9): `{ shipmentId, status, reason }`. */
+  | 'SHIPMENT_STATUS_CHANGED'
   | 'RETURN_REGISTERED'
   | 'INVOICE_ISSUED';
 

@@ -57,7 +57,7 @@ const paidOrder = async (c: Commerce, quantity = 2, providerId = 'manual', pay =
       billingAddress: address,
       locale: 'en',
       lines: [{ variantId: 10, quantity }],
-      shipping: { providerId, serviceId: 'express' },
+      shipping: { providerId, serviceId: providerId === 'ctt-expresso' ? 'EM_2_DIAS' : 'express' },
     },
     { actor: 'user:1', source: 'admin' }
   );
@@ -303,14 +303,19 @@ describe('EcommerceShipmentService.create (CARRIER)', () => {
     expect(shipEvents(c)[0].payload).toMatchObject({ shipmentId: s.id, full: true });
   });
 
-  it('CTT Expresso: NOT_IMPLEMENTED, shipment FAILED and nothing sent', async () => {
+  it('CTT Expresso without a sender configured: FAILED before anything is sent', async () => {
     const { c, ships } = setup();
+    const fetch = vi.fn();
+    vi.stubGlobal('fetch', fetch);
     const { id, lineId } = await paidOrder(c, 2, 'ctt-expresso');
+    // The payload is checked before CTT is called: the sender has no postal code.
     expect(await codesOf(ships.create(id, carrier(lineId, 2, 'k'), 'user:1'))).toEqual([
-      'NOT_IMPLEMENTED',
+      'INVALID_POSTAL_CODE',
     ]);
+    expect(fetch).not.toHaveBeenCalled();
+    vi.unstubAllGlobals();
     expect(shipmentRows(c)).toEqual([
-      expect.objectContaining({ status: 'FAILED', error: 'NOT_IMPLEMENTED' }),
+      expect.objectContaining({ status: 'FAILED', error: 'INVALID_POSTAL_CODE' }),
     ]);
     expect(shipEvents(c)).toHaveLength(0);
     expect(orderRow(c, id).fulfillmentStatus).toBe('UNFULFILLED');
@@ -397,8 +402,8 @@ describe('EcommerceShipmentService.create (CARRIER)', () => {
     expect(shipmentRows(c)[0]).toMatchObject({ status: 'PENDING', error: 'UNCERTAIN' });
   });
 
-  it('CTT is a deduplicating carrier', () => {
-    expect(cttExpressoAdapter.deduplicatesByReference).toBe(true);
+  it('CTT does not deduplicate by reference (Ruling 7)', () => {
+    expect(cttExpressoAdapter.deduplicatesByReference).toBe(false);
   });
 
   it('retry is refused unless PENDING/UNCERTAIN', async () => {

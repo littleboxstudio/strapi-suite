@@ -574,6 +574,40 @@ describe('EcommerceStorefrontCatalogService', () => {
       expect(await err({ category: ['a', 'b'] })).toEqual([{ path: 'category', code: 'invalid' }]);
     });
 
+    it('sorts manual by the catalog order, whatever the collection; the default is unchanged', async () => {
+      const { service, addProduct, addCollection, addCategory, organize, tables } = setup();
+      const shirts = addCategory({ texts: { en: { name: 'Shirts', slug: 'shirts' } } });
+      const a = addProduct({ name: 'A', variants: [v('A1')] });
+      const b = addProduct({ name: 'B', variants: [v('B1')] });
+      const c = addProduct({ name: 'C', variants: [v('C1')] });
+      const d = addProduct({ name: 'D', variants: [v('D1')] });
+      const e = addProduct({ name: 'E', variants: [v('E1')] });
+      const at = (id: number, position: number | null) => {
+        tables[UIDS.product].find((p: any) => p.id === id).position = position;
+      };
+      at(c, 0);
+      at(a, 1);
+      at(e, 1);
+      at(b, null); // never ordered: after the ordered ones, by id
+      await organize(a, { category: shirts });
+      await organize(c, { category: shirts });
+      await organize(d, { category: shirts });
+      addCollection({ texts: { en: { title: 'Manual', slug: 'manual' } }, members: [d, a, c] });
+      const ids = async (q: any) => (await service.listProducts({ locale: 'en', ...q })).results.map((r) => r.id);
+      expect(await ids({ sort: 'manual' })).toEqual([c, a, e, b, d]);
+      expect(await ids({ sort: 'manual', category: 'shirts' })).toEqual([c, a, d]);
+      // The global order, not the collection's own (member) order.
+      expect(await ids({ sort: 'manual', collection: 'manual' })).toEqual([c, a, d]);
+      expect(await ids({ collection: 'manual' })).toEqual([d, a, c]);
+      // No sort: newest, as before.
+      expect(await ids({})).toEqual([e, d, c, b, a]);
+      const page2 = await service.listProducts({ locale: 'en', sort: 'manual', pageSize: 2, page: 2 });
+      expect(page2.results.map((r) => r.id)).toEqual([e, b]);
+      expect(page2.pagination).toEqual({ page: 2, pageSize: 2, total: 5, pageCount: 3 });
+      const err: any = await service.listProducts({ locale: 'en', sort: 'MANUAL' }).catch((x) => x);
+      expect(err.errors).toEqual([{ path: 'sort', code: 'invalid_sort' }]);
+    });
+
     it('sorts best_selling (ties by newest), oldest and name_desc', async () => {
       const { service, addProduct, sold } = setup();
       const a = addProduct({ name: 'Alpha', variants: [v('A1')] });

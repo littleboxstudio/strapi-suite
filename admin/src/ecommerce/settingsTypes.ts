@@ -160,6 +160,37 @@ export type DpdServices = Record<DpdServiceId, DpdService>;
 /** PUT result: the integration is turned off when no service is active. */
 export type DpdServicesSaveResult = { services: DpdServices; active: boolean };
 
+/** CTT Expresso services (stored in the `ctt-expresso` integration config, spec 3.2). */
+export type CttServiceId =
+  | 'EM_2_DIAS'
+  | 'PARA_AMANHA'
+  | 'EM_2_DIAS_PONTO'
+  | 'PARA_AMANHA_PONTO'
+  | 'EMS_ECONOMY'
+  | 'EMS_INTERNACIONAL';
+
+export type CttService = {
+  active: boolean;
+  name: Record<string, string>;
+  /** VAT rate (%). */
+  tax: number;
+  /** The CTT product code sent with each shipment (editable; production may use others). */
+  productCode: string;
+  /** Weight brackets per shipping country and zone; a country without one has no such service. */
+  rates: ShippingRates;
+};
+
+export type CttServices = Record<CttServiceId, CttService>;
+
+/** PUT result: the integration is turned off when no service is active. */
+export type CttServicesSaveResult = { services: CttServices; active: boolean };
+
+/** The local copy of the CTT points: how many and when (null before the first copy). */
+export type CttPointsStatus = { count: number; syncedAt: string | null };
+
+/** "Atualizar pontos": the new copy, or `alreadyRunning` while the daily job or first copy runs. */
+export type CttPointsSyncResult = { count: number; syncedAt: string } | { alreadyRunning: true };
+
 /** A store where customers collect their orders (Store pickup); the country is the market's. */
 export type PickupStore = {
   id: string;
@@ -202,6 +233,7 @@ export type EmailTemplateType =
   | 'PARTIAL_SHIPMENT'
   | 'FULL_SHIPMENT'
   | 'TRACKING_UPDATED'
+  | 'DELIVERY_STATUS_UPDATED'
   | 'READY_FOR_PICKUP'
   | 'DELIVERY_CONFIRMATION'
   | 'CANCELLATION'

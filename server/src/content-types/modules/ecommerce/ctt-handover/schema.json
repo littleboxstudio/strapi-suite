@@ -1,0 +1,72 @@
+{
+  "kind": "collectionType",
+  "collectionName": "ltb_st_module_ecommerce_ctt_handovers",
+  "info": {
+    "singularName": "ltb-st-module-ecommerce-ctt-handover",
+    "pluralName": "ltb-st-module-ecommerce-ctt-handovers",
+    "displayName": "Littlebox Strapi Suite - E-commerce CTT Handover",
+    "description": "CTT Expresso handovers (close at a CTT store, pickup request). Module-owned: nothing is written on the shipment or the order."
+  },
+  "options": {
+    "draftAndPublish": false,
+    "comment": ""
+  },
+  "attributes": {
+    "kind": {
+      "type": "enumeration",
+      "enum": [
+        "STORE",
+        "PICKUP"
+      ],
+      "required": true
+    },
+    "status": {
+      "type": "enumeration",
+      "enum": [
+        "IN_PROGRESS",
+        "DONE",
+        "UNCERTAIN"
+      ]
+    },
+    "shipmentIds": {
+      "type": "json",
+      "required": true
+    },
+    "objectCodes": {
+      "type": "json",
+      "required": true
+    },
+    "pickupId": {
+      "type": "string"
+    },
+    "pickupDate": {
+      "type": "date"
+    },
+    "pickupPeriod": {
+      "type": "string"
+    },
+    "proposedDate": {
+      "type": "string"
+    },
+    "actor": {
+      "type": "string"
+    },
+    "resolvedBy": {
+      "type": "string"
+    },
+    "resolvedAt": {
+      "type": "datetime"
+    }
+  },
+  "pluginOptions": {
+    "content-manager": {
+      "visible": false
+    },
+    "content-type-builder": {
+      "visible": false
+    },
+    "i18n": {
+      "localized": false
+    }
+  }
+}

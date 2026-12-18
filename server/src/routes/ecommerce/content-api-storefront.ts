@@ -58,6 +58,7 @@ export default [
   route('GET', '/cart', 'getCart'),
   route('POST', '/cart/quote', 'quoteCart'),
   route('GET', '/shipping/pickup-points', 'pickupPoints'),
+  route('GET', '/shipping/ctt/pickup-points', 'cttPickupPoints'),
   route('GET', '/shipping/countries', 'listShippingCountries'),
   route('POST', '/discounts/apply', 'applyDiscount'),
   route('POST', '/store-credit/check', 'checkStoreCredit'),

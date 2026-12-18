@@ -3,6 +3,7 @@ import HttpClient from '../../core/http/httpClient';
 import Registry from '../../core/di/registry';
 import config from '../../core/config';
 import { objectToQueryString } from '../../core/utils/objectToQueryString';
+import { pickupSearchPath } from '../utils/pickupPoints';
 import type {
   Address,
   ApplicablePromotions,
@@ -101,8 +102,11 @@ export default interface EcommerceOrdersGateway {
   /** Running promotion codes containing `q` (orders.manage); no usage or customer data. */
   searchPromotionCodes(q: string): Promise<{ results: PromotionCodeSearchResult[] }>;
   searchVariants(q: string, locale?: string): Promise<VariantSearchResult[]>;
-  /** DPD pickup points near a postal code (orders.manage); a failed search is a 400 with its code. */
-  searchPickupPoints(postalCode: string): Promise<{ points: PickupPoint[] }>;
+  /**
+   * Pickup points near a postal code (orders.manage): DPD's, or the CTT module's own for
+   * `providerId` `ctt-expresso` (CTT Ruling 11). A failed search is a 400 with its code.
+   */
+  searchPickupPoints(postalCode: string, providerId?: string | null): Promise<{ points: PickupPoint[] }>;
   addPayment(orderId: number, input: ManualPaymentInput): Promise<PaymentView>;
   /** Manual method texts written before (orders.manage); never a relation, only text. */
   fetchPaymentMethodSuggestions(): Promise<PaymentMethodSuggestions>;
@@ -291,8 +295,8 @@ export class EcommerceOrdersGatewayHttp implements EcommerceOrdersGateway {
     return this.httpClient.get(`${this.orders}/variant-search${objectToQueryString({ q, locale })}`);
   }
 
-  async searchPickupPoints(postalCode: string): Promise<{ points: PickupPoint[] }> {
-    return this.httpClient.get(`${this.orders}/pickup-points${objectToQueryString({ postalCode })}`);
+  async searchPickupPoints(postalCode: string, providerId?: string | null): Promise<{ points: PickupPoint[] }> {
+    return this.httpClient.get(`${this.orders}/${pickupSearchPath(providerId)}${objectToQueryString({ postalCode })}`);
   }
 
   async addPayment(orderId: number, input: ManualPaymentInput): Promise<PaymentView> {

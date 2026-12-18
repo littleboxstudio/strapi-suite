@@ -1,3 +1,4 @@
+import { getFetchClient } from '@strapi/strapi/admin';
 import HttpClient from '../../core/http/httpClient';
 import Registry from '../../core/di/registry';
 import config from '../../core/config';
@@ -22,6 +23,10 @@ import type {
   TemplateContent,
   DpdServices,
   DpdServicesSaveResult,
+  CttServices,
+  CttServicesSaveResult,
+  CttPointsStatus,
+  CttPointsSyncResult,
   StorePickupConfig,
   StorePickupInput,
   StorePickupSaveResult,
@@ -54,6 +59,14 @@ export default interface EcommerceSettingsGateway {
   fetchDpdServices(): Promise<DpdServices>;
   /** Replaces both services; the integration is turned off when none is active. */
   saveDpdServices(services: DpdServices): Promise<DpdServicesSaveResult>;
+  fetchCttServices(): Promise<CttServices>;
+  /** Saves all six services; the integration is turned off when none is active. */
+  saveCttServices(services: CttServices): Promise<CttServicesSaveResult>;
+  fetchCttPointsStatus(): Promise<CttPointsStatus>;
+  /** "Atualizar pontos" (spec 5.1). */
+  syncCttPoints(): Promise<CttPointsSyncResult>;
+  /** The validation examples zip (sandbox only); an error carries the API body like the JSON calls. */
+  generateCttValidation(): Promise<Blob>;
   fetchStorePickup(): Promise<StorePickupConfig>;
   /** Replaces the Store pickup config; the integration is turned off when no market is served. */
   saveStorePickup(config: StorePickupInput): Promise<StorePickupSaveResult>;
@@ -179,6 +192,49 @@ export class EcommerceSettingsGatewayHttp implements EcommerceSettingsGateway {
 
   async saveDpdServices(services: DpdServices): Promise<DpdServicesSaveResult> {
     return this.httpClient.put(`${this.base}/carriers/dpd-portugal/services`, services);
+  }
+
+  private ctt = `${this.base}/carriers/ctt-expresso`;
+
+  async fetchCttServices(): Promise<CttServices> {
+    return this.httpClient.get(`${this.ctt}/services`);
+  }
+
+  async saveCttServices(services: CttServices): Promise<CttServicesSaveResult> {
+    return this.httpClient.put(`${this.ctt}/services`, services);
+  }
+
+  async fetchCttPointsStatus(): Promise<CttPointsStatus> {
+    return this.httpClient.get(`${this.ctt}/pickup-points/status`);
+  }
+
+  async syncCttPoints(): Promise<CttPointsSyncResult> {
+    return this.httpClient.post(`${this.ctt}/pickup-points/sync`, {});
+  }
+
+  /**
+   * A binary download through the admin fetch client (the token goes in the Authorization header).
+   * Error statuses come back as a blob too (401 still throws, so the session can refresh): their
+   * JSON body is read so the caller sees the error code.
+   */
+  async generateCttValidation(): Promise<Blob> {
+    const { post } = getFetchClient();
+    const res = await post(
+      `${this.ctt}/validation-examples`,
+      {},
+      { responseType: 'blob', validateStatus: (status: number) => status !== 401 } as any
+    );
+    const status = res.status ?? 200;
+    if (status >= 400) {
+      let data: unknown = null;
+      try {
+        data = JSON.parse(await (res.data as Blob).text());
+      } catch {
+        data = null;
+      }
+      throw Object.assign(new Error('Download failed'), { status, response: { data } });
+    }
+    return res.data as Blob;
   }
 
   async fetchStorePickup(): Promise<StorePickupConfig> {

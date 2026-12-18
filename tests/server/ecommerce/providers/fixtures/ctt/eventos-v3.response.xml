@@ -1,0 +1,139 @@
+<s:Envelope xmlns:s="http://schemas.xmlsoap.org/soap/envelope/">
+   <s:Body>
+      <GetEventosObjectos_V3Response xmlns="http://tempuri.org/">
+         <GetEventosObjectos_V3Result xmlns:a="http://schemas.datacontract.org/2004/07/BusinessEntities" xmlns:i="http://www.w3.org/2001/XMLSchema-instance">
+            <a:_Objectos>
+               <a:DadosObjectos_V3BE>
+                  <a:_DataCriacao>09-05-2024 14:10:04</a:_DataCriacao>
+                  <a:_Eventos>
+                     <a:DadosEventos_V3BE>
+                        <a:_CodigoEvento>EMO</a:_CodigoEvento>
+                        <a:_CodigoMotivo/>
+                        <a:_CodigoNoEvento>0</a:_CodigoNoEvento>
+                        <a:_CodigoSituacao/>
+                        <a:_DataEvento>09-05-2024 14:07:12</a:_DataEvento>
+                        <a:_DescricaoEvento/>
+                        <a:_DescricaoNoEvento>Nó Genérico</a:_DescricaoNoEvento>
+                        <a:_DescricaoSituacao/>
+                        <a:_NomeReceptor/>
+                        <a:_Ordem>1</a:_Ordem>
+                        <a:_PesoReal>0</a:_PesoReal>
+                        <a:_Valido>1</a:_Valido>
+                     </a:DadosEventos_V3BE>
+                     <a:DadosEventos_V3BE>
+                        <a:_CodigoEvento>EMB</a:_CodigoEvento>
+                        <a:_CodigoMotivo/>
+                        <a:_CodigoNoEvento>8811496</a:_CodigoNoEvento>
+                        <a:_CodigoSituacao/>
+                        <a:_DataEvento>09-05-2024 14:26:33</a:_DataEvento>
+                        <a:_DescricaoEvento>Recepção Nacional</a:_DescricaoEvento>
+                        <a:_DescricaoNoEvento>C.O. LOURES - MARL</a:_DescricaoNoEvento>
+                        <a:_DescricaoSituacao/>
+                        <a:_NomeReceptor/>
+                        <a:_Ordem>2</a:_Ordem>
+                        <a:_PesoReal>0</a:_PesoReal>
+                        <a:_Valido>1</a:_Valido>
+                     </a:DadosEventos_V3BE>
+                     <a:DadosEventos_V3BE>
+                        <a:_CodigoEvento>EMZ</a:_CodigoEvento>
+                        <a:_CodigoMotivo/>
+                        <a:_CodigoNoEvento>8811496</a:_CodigoNoEvento>
+                        <a:_CodigoSituacao/>
+                        <a:_DataEvento>09-05-2024 14:28:30</a:_DataEvento>
+                        <a:_DescricaoEvento>Em Distribuição</a:_DescricaoEvento>
+                        <a:_DescricaoNoEvento>C.O. LOURES - MARL</a:_DescricaoNoEvento>
+                        <a:_DescricaoSituacao/>
+                        <a:_NomeReceptor/>
+                        <a:_Ordem>3</a:_Ordem>
+                        <a:_PesoReal>0</a:_PesoReal>
+                        <a:_Valido>1</a:_Valido>
+                     </a:DadosEventos_V3BE>
+                     <a:DadosEventos_V3BE>
+                        <a:_CodigoEvento>EMI</a:_CodigoEvento>
+                        <a:_CodigoMotivo/>
+                        <a:_CodigoNoEvento>8811496</a:_CodigoNoEvento>
+                        <a:_CodigoSituacao/>
+                        <a:_DataEvento>09-05-2024 14:29:00</a:_DataEvento>
+                        <a:_DescricaoEvento>Entrega Conseguida</a:_DescricaoEvento>
+                        <a:_DescricaoNoEvento>C.O. LOURES - MARL</a:_DescricaoNoEvento>
+                        <a:_DescricaoSituacao/>
+                        <a:_NomeReceptor>TESTE</a:_NomeReceptor>
+                        <a:_Ordem>4</a:_Ordem>
+                        <a:_PesoReal>0</a:_PesoReal>
+                        <a:_Valido>1</a:_Valido>
+                     </a:DadosEventos_V3BE>
+                  </a:_Eventos>
+                  <a:_NObjecto>FC842201875PT</a:_NObjecto>
+                  <a:_NRelable/>
+                  <a:_NRemessa>FC842201861PT</a:_NRemessa>
+               </a:DadosObjectos_V3BE>
+               <a:DadosObjectos_V3BE>
+                  <a:_DataCriacao>09-05-2024 14:10:04</a:_DataCriacao>
+                  <a:_Eventos>
+                     <a:DadosEventos_V3BE>
+                        <a:_CodigoEvento>EMO</a:_CodigoEvento>
+                        <a:_CodigoMotivo/>
+                        <a:_CodigoNoEvento>0</a:_CodigoNoEvento>
+                        <a:_CodigoSituacao/>
+                        <a:_DataEvento>09-05-2024 14:07:12</a:_DataEvento>
+                        <a:_DescricaoEvento/>
+                        <a:_DescricaoNoEvento>Nó Genérico</a:_DescricaoNoEvento>
+                        <a:_DescricaoSituacao/>
+                        <a:_NomeReceptor/>
+                        <a:_Ordem>1</a:_Ordem>
+                        <a:_PesoReal>0</a:_PesoReal>
+                        <a:_Valido>1</a:_Valido>
+                     </a:DadosEventos_V3BE>
+                     <a:DadosEventos_V3BE>
+                        <a:_CodigoEvento>EMB</a:_CodigoEvento>
+                        <a:_CodigoMotivo/>
+                        <a:_CodigoNoEvento>8811496</a:_CodigoNoEvento>
+                        <a:_CodigoSituacao/>
+                        <a:_DataEvento>09-05-2024 14:14:32</a:_DataEvento>
+                        <a:_DescricaoEvento>Recepção Nacional</a:_DescricaoEvento>
+                        <a:_DescricaoNoEvento>C.O. LOURES - MARL</a:_DescricaoNoEvento>
+                        <a:_DescricaoSituacao/>
+                        <a:_NomeReceptor/>
+                        <a:_Ordem>2</a:_Ordem>
+                        <a:_PesoReal>0</a:_PesoReal>
+                        <a:_Valido>1</a:_Valido>
+                     </a:DadosEventos_V3BE>
+                     <a:DadosEventos_V3BE>
+                        <a:_CodigoEvento>EMZ</a:_CodigoEvento>
+                        <a:_CodigoMotivo/>
+                        <a:_CodigoNoEvento>8811496</a:_CodigoNoEvento>
+                        <a:_CodigoSituacao/>
+                        <a:_DataEvento>09-05-2024 14:28:30</a:_DataEvento>
+                        <a:_DescricaoEvento>Em Distribuição</a:_DescricaoEvento>
+                        <a:_DescricaoNoEvento>C.O. LOURES - MARL</a:_DescricaoNoEvento>
+                        <a:_DescricaoSituacao/>
+                        <a:_NomeReceptor/>
+                        <a:_Ordem>3</a:_Ordem>
+                        <a:_PesoReal>0</a:_PesoReal>
+                        <a:_Valido>1</a:_Valido>
+                     </a:DadosEventos_V3BE>
+                     <a:DadosEventos_V3BE>
+                        <a:_CodigoEvento>EMI</a:_CodigoEvento>
+                        <a:_CodigoMotivo/>
+                        <a:_CodigoNoEvento>8811496</a:_CodigoNoEvento>
+                        <a:_CodigoSituacao/>
+                        <a:_DataEvento>09-05-2024 14:29:00</a:_DataEvento>
+                        <a:_DescricaoEvento>Entrega Conseguida</a:_DescricaoEvento>
+                        <a:_DescricaoNoEvento>C.O. LOURES - MARL</a:_DescricaoNoEvento>
+                        <a:_DescricaoSituacao/>
+                        <a:_NomeReceptor>TESTE</a:_NomeReceptor>
+                        <a:_Ordem>4</a:_Ordem>
+                        <a:_PesoReal>0</a:_PesoReal>
+                        <a:_Valido>1</a:_Valido>
+                     </a:DadosEventos_V3BE>
+                  </a:_Eventos>
+                  <a:_NObjecto>FC842201861PT</a:_NObjecto>
+                  <a:_NRelable/>
+                  <a:_NRemessa>FC842201861PT</a:_NRemessa>
+               </a:DadosObjectos_V3BE>
+            </a:_Objectos>
+            <a:_erros i:nil="true" xmlns:b="http://schemas.microsoft.com/2003/10/Serialization/Arrays"/>
+         </GetEventosObjectos_V3Result>
+      </GetEventosObjectos_V3Response>
+   </s:Body>
+</s:Envelope>

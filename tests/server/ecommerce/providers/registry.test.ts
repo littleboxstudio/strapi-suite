@@ -37,8 +37,11 @@ describe('provider registry', () => {
       'measurementUnitId:number:', 'shippingReference:string:',
     ]);
     expect(f('ctt-expresso')).toEqual([
-      'clientId:string:*', 'contractNumber:string:*', 'username:string:*', 'password:secret:*',
-      'countries:countries:*',
+      'baseUrl:string:*', 'authenticationId:secret:*', 'userId:secret:*', 'clientId:string:*', 'contractId:string:*',
+      'distributionChannel:number:', 'senderName:string:*', 'senderContact:string:*', 'senderAddress:string:*',
+      'senderPostalCode:string:*', 'senderCity:string:*', 'senderPhone:string:*', 'senderEmail:string:*',
+      'senderMobile:string:', 'atCode:string:', 'pointTypes:string:', 'exportType:select:', 'upuCode:select:',
+      'nonDeliveryCase:select:',
     ]);
     expect(f('resend')).toEqual(['apiKey:secret:*', 'fromEmail:string:*', 'fromName:string:']);
     expect(getProviderDefinition('moloni')!.fields.find((x) => x.key === 'shippingReference')!.default).toBe('PORTES');
@@ -146,12 +149,8 @@ describe('validateProviderInput', () => {
     const optional = { ...def, fields: [{ ...def.fields[0], required: false }] };
     expect(validateProviderInput(optional, { config: { countries: [] } }, () => false)).toEqual([]);
   });
-  it('the ctt-expresso definition has a required countries field and no zones field', () => {
+  it('the ctt-expresso definition no longer has a countries field (its services carry the rates)', () => {
     const fields = getProviderDefinition('ctt-expresso')!.fields;
-    expect(fields.find((f) => f.key === 'countries')).toEqual({
-      key: 'countries', type: 'countries', required: true, default: [],
-      label: 'ecommerce.settings.providers.ctt-expresso.fields.countries',
-    });
-    expect(fields.some((f) => (f.type as string) === 'zones')).toBe(false);
+    expect(fields.some((f) => f.key === 'countries' || f.type === 'countries')).toBe(false);
   });
 });

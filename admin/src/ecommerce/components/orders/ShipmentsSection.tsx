@@ -34,6 +34,7 @@ import { STORE_PICKUP_ID } from '../../utils/pickupPoints';
 import {
   MAX_CANCEL_REASON,
   cancelWarningId,
+  deliveryStateNote,
   isHttpUrl,
   isRetryUnsafeShipment,
   isStuckPendingShipment,
@@ -300,6 +301,7 @@ const ShipmentsSection = ({
               {shipments.map((s) => {
                 const actions = shipmentActions(s, { orderStatus, canManage });
                 const note = statusNote(s);
+                const stateNote = deliveryStateNote(s);
                 return (
                   <Tr key={s.id}>
                     <Td>
@@ -383,9 +385,17 @@ const ShipmentsSection = ({
                     <Td>
                       {s.status === 'ACTIVE' && s.deliveryStatus ? (
                         // The delivery date is in the shipment's events.
-                        <ToneBadge variant={DELIVERY_VARIANT[s.deliveryStatus] ?? 'neutral'}>
-                          {t(`ecommerce.orders.shipments.delivery.${s.deliveryStatus}`, undefined, s.deliveryStatus)}
-                        </ToneBadge>
+                        <Flex direction="column" alignItems="flex-start" gap={1}>
+                          <ToneBadge variant={DELIVERY_VARIANT[s.deliveryStatus] ?? 'neutral'}>
+                            {t(`ecommerce.orders.shipments.delivery.${s.deliveryStatus}`, undefined, s.deliveryStatus)}
+                          </ToneBadge>
+                          {stateNote && (
+                            // The carrier's latest state (any carrier with tracking).
+                            <Typography variant="pi" textColor={stateNote.tone}>
+                              {t(`ecommerce.orders.shipments.deliveryState.${stateNote.state}`, undefined, stateNote.state)}
+                            </Typography>
+                          )}
+                        </Flex>
                       ) : (
                         <Typography textColor="neutral600">—</Typography>
                       )}

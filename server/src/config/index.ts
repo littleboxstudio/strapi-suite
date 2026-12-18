@@ -67,6 +67,9 @@ export interface LtbConfigs {
         customerSession: UID.ContentType;
         customerToken: UID.ContentType;
         cronRun: UID.ContentType;
+        cttDocument: UID.ContentType;
+        cttPickupPoint: UID.ContentType;
+        cttHandover: UID.ContentType;
         customerEvent: UID.ContentType;
         paymentMethodSuggestion: UID.ContentType;
         category: UID.ContentType;
@@ -145,6 +148,9 @@ export default {
           customerSession: `plugin::${PLUGIN_ID}.ltb-st-module-ecommerce-customer-session`,
           customerToken: `plugin::${PLUGIN_ID}.ltb-st-module-ecommerce-customer-token`,
           cronRun: `plugin::${PLUGIN_ID}.ltb-st-module-ecommerce-cron-run`,
+          cttDocument: `plugin::${PLUGIN_ID}.ltb-st-module-ecommerce-ctt-document`,
+          cttPickupPoint: `plugin::${PLUGIN_ID}.ltb-st-module-ecommerce-ctt-pickup-point`,
+          cttHandover: `plugin::${PLUGIN_ID}.ltb-st-module-ecommerce-ctt-handover`,
           customerEvent: `plugin::${PLUGIN_ID}.ltb-st-module-ecommerce-customer-event`,
           paymentMethodSuggestion: `plugin::${PLUGIN_ID}.ltb-st-module-ecommerce-payment-method-suggestion`,
           category: `plugin::${PLUGIN_ID}.ltb-st-module-ecommerce-product-category`,

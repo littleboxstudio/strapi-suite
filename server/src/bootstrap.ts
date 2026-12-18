@@ -19,6 +19,7 @@ import { migrateShippingZones } from './services/modules/ecommerce/shippingZones
 import { subscribeNotifications } from './services/modules/ecommerce/notifications';
 import { subscribeStripeSessionRetirement } from './services/modules/ecommerce/stripePayments';
 import { startRetentionSweep } from './services/modules/ecommerce/retentionSweep';
+import { startCttJobs } from './services/modules/ecommerce/providers/carriers/ctt/jobs';
 import { bootDuplicate } from './services/modules/duplicate/boot';
 import { createTemplateRequiredMiddleware } from './utils/templateRequired';
 
@@ -171,6 +172,8 @@ const bootstrap = async ({ strapi }: { strapi: Core.Strapi }) => {
   subscribeStripeSessionRetirement(strapi);
   // Expired sessions and link tokens are deleted daily, even without storefront traffic.
   startRetentionSweep(strapi);
+  // CTT Expresso: hourly tracking and the daily 08:00 (Lisbon) points copy; each run checks the module.
+  startCttJobs(strapi);
 
   try {
     await strapi.db.query(config.uuid.modules.template).createMany({

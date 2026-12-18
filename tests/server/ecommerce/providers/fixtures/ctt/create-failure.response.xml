@@ -1,0 +1,22 @@
+<s:Envelope xmlns:s="http://schemas.xmlsoap.org/soap/envelope/">
+   <s:Body>
+      <CreateShipmentResponse xmlns="http://tempuri.org/">
+         <CreateShipmentResult xmlns:a="http://schemas.datacontract.org/2004/07/CTTExpressoWS" xmlns:i="http://www.w3.org/2001/XMLSchema-instance">
+            <a:ErrorsList>
+               <a:ErrorData>
+                  <a:Code>1</a:Code>
+                  <a:ErrorCode>ERR001</a:ErrorCode>
+                  <a:Message>C&#243;digo postal inv&#225;lido</a:Message>
+               </a:ErrorData>
+               <a:ErrorData>
+                  <a:Code>2</a:Code>
+                  <a:ErrorCode i:nil="true"/>
+                  <a:Message>Peso &amp; volumes inv&#xE1;lidos</a:Message>
+               </a:ErrorData>
+            </a:ErrorsList>
+            <a:ShipmentData i:nil="true"/>
+            <a:Status>Failure</a:Status>
+         </CreateShipmentResult>
+      </CreateShipmentResponse>
+   </s:Body>
+</s:Envelope>

@@ -35,6 +35,7 @@ import { VariantsTable } from '../components/VariantsTable';
 import { VariantModal } from '../components/VariantModal';
 import { Gallery } from '../components/Gallery';
 import { ProductOrganizationSection } from '../components/products/ProductOrganizationSection';
+import { ProductCustomsSection } from '../components/products/ProductCustomsSection';
 import { ProductOptionsSection } from '../components/products/ProductOptionsSection';
 import { OptionModal } from '../components/products/OptionModal';
 import {
@@ -62,6 +63,7 @@ import {
   type ErrorMap,
   type FormOption,
   type FormVariant,
+  type ProductCustoms,
   type ProductForm,
   type OrganizationField,
   type ProductOrganization,
@@ -266,6 +268,12 @@ const ProductEditPage = () => {
 
   const setOrganization = (organization: ProductOrganization) =>
     setForm((f) => (f ? { ...f, organization } : f));
+
+  const customs: ProductCustoms = form.customs ?? { hsCode: '', originCountry: '' };
+  const setCustoms = (next: ProductCustoms, field: keyof ProductCustoms) => {
+    setForm((f) => (f ? { ...f, customs: next } : f));
+    clearErrors((p) => p === field);
+  };
 
   const showErrors = (map: ErrorMap) => {
     setErrors(map);
@@ -683,6 +691,15 @@ const ProductEditPage = () => {
           onFieldEdit={clearOrganizationErrors}
           defaultLocale={defaultLocale}
           isNew={productId === undefined}
+          disabled={saving}
+        />
+      </Section>
+
+      <Section title={t('ecommerce.product.customs')}>
+        <ProductCustomsSection
+          value={customs}
+          onChange={setCustoms}
+          errors={{ hsCode: errorText('hsCode'), originCountry: errorText('originCountry') }}
           disabled={saving}
         />
       </Section>

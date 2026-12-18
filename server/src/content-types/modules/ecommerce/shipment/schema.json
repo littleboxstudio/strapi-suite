@@ -80,6 +80,12 @@
     "deliveredAt": {
       "type": "datetime"
     },
+    "deliveryState": {
+      "type": "string"
+    },
+    "deliveryStateAt": {
+      "type": "datetime"
+    },
     "cancelledAt": {
       "type": "datetime"
     },

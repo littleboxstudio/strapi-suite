@@ -4,6 +4,7 @@ import ecommerceCustomerRoutes from './ecommerce/admin-customers';
 import ecommerceOrderRoutes from './ecommerce/admin-orders';
 import ecommerceRefundRoutes from './ecommerce/admin-refunds';
 import ecommerceFulfillmentRoutes from './ecommerce/admin-fulfillment';
+import ecommerceCttRoutes from './ecommerce/admin-ctt';
 import ecommerceInvoiceRoutes from './ecommerce/admin-invoices';
 import ecommercePromotionRoutes from './ecommerce/admin-promotions';
 import ecommerceOrganizationRoutes from './ecommerce/admin-organization';
@@ -234,6 +235,7 @@ export default [
   ...ecommerceOrderRoutes,
   ...ecommerceRefundRoutes,
   ...ecommerceFulfillmentRoutes,
+  ...ecommerceCttRoutes,
   ...ecommerceInvoiceRoutes,
   ...ecommercePromotionRoutes,
   ...ecommerceOrganizationRoutes,

@@ -7,9 +7,9 @@ const get = (n: string): any => (contentTypes as any)[`ltb-st-module-ecommerce-$
 
 const names: Record<string, string[]> = {
   shipment: ['order', 'providerId', 'serviceId', 'carrierName', 'status', 'items', 'trackingCode', 'trackingUrl',
-    'externalId', 'labelRef', 'labelAvailable', 'deliveryStatus', 'deliverySource', 'shippedAt', 'deliveredAt',
+    'externalId', 'labelRef', 'labelAvailable', 'deliveryStatus', 'deliverySource', 'deliveryState', 'deliveryStateAt', 'shippedAt', 'deliveredAt',
     'cancelledAt', 'idempotencyKey', 'actor', 'error', 'metadata'],
-  'shipment-event': ['shipment', 'order', 'type', 'code', 'description', 'occurredAt', 'source', 'actor', 'uniqueKey'],
+  'shipment-event': ['shipment', 'order', 'type', 'code', 'description', 'reasonCode', 'situationCode', 'location', 'occurredAt', 'source', 'actor', 'uniqueKey'],
   'order-return': ['order', 'kind', 'refundId', 'cancelledAt', 'items', 'grossValue', 'discountShare', 'refundableValue', 'reason', 'notes',
     'idempotencyKey', 'actor'],
   invoice: ['order', 'provider', 'kind', 'documentType', 'status', 'externalId', 'number', 'series', 'total', 'lines',
@@ -64,7 +64,7 @@ describe('ecommerce fulfillment content-types', () => {
   it('shipment-event', () => {
     const a = get('shipment-event').attributes;
     expect(a.shipment.target).toBe(`${P}shipment`);
-    expect(a.type.enum).toEqual(['CREATED', 'TRACKING', 'DELIVERED', 'TRACKING_UPDATED', 'CANCELLED']);
+    expect(a.type.enum).toEqual(['CREATED', 'TRACKING', 'DELIVERED', 'TRACKING_UPDATED', 'CANCELLED', 'STATE_CHANGED']);
     expect(a.source.enum).toEqual(['ADMIN', 'CARRIER', 'SYSTEM']);
     expect(a.uniqueKey).toMatchObject({ required: true, unique: true });
   });

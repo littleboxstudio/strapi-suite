@@ -4,10 +4,46 @@ import type { PickupPoint, PickupPointInput, PickupSelection, PickupStore } from
 /** The Store pickup module's provider id (store pickup spec 3). */
 export const STORE_PICKUP_ID = 'store-pickup';
 
+import { CTT_EXPRESSO_ID } from '../cttTypes';
+
+export { CTT_EXPRESSO_ID };
+
+/** The CTT Expresso module's point services (CTT Ruling 11). */
+const CTT_POINT_SERVICE_IDS = ['EM_2_DIAS_PONTO', 'PARA_AMANHA_PONTO'];
+
 type MethodRef = { providerId: string; serviceId?: string | null };
 
 /** The codes a pickup search answers with; anything else reads as a failed search. */
-const SEARCH_CODES = ['INVALID_POSTAL_CODE', 'PICKUP_NOT_AVAILABLE', 'PICKUP_SEARCH_FAILED'];
+const SEARCH_CODES = ['INVALID_POSTAL_CODE', 'PICKUP_NOT_AVAILABLE', 'PICKUP_SEARCH_FAILED', 'PICKUP_POINTS_UNAVAILABLE'];
+
+/** A CTT point service (its points come from the CTT module's own search). */
+export function isCttPointMethod(m: MethodRef | null | undefined): boolean {
+  return m?.providerId === CTT_EXPRESSO_ID && CTT_POINT_SERVICE_IDS.includes(m?.serviceId ?? '');
+}
+
+/** The orders path of the point search of `providerId`: CTT has its own endpoint, DPD the default one. */
+export function pickupSearchPath(providerId: string | null | undefined): string {
+  return providerId === CTT_EXPRESSO_ID ? 'ctt/pickup-points' : 'pickup-points';
+}
+
+/** Pickup texts that name the carrier ("Pickup point" / "Ponto Pickup"): CTT has its own. */
+const CTT_TEXTS = ['postalCodeHint', 'none', 'title', 'current', 'keep', 'change'];
+/** Search errors whose DPD text names DPD: CTT has its own. */
+const CTT_SEARCH_ERRORS = ['PICKUP_NOT_AVAILABLE', 'PICKUP_POINTS_UNAVAILABLE', 'PICKUP_SEARCH_FAILED'];
+
+/** The message id of a picker text (`ecommerce.orders.pickup.<key>`) for the provider searched. */
+export function pickupTextId(key: string, providerId: string | null | undefined): string {
+  return providerId === CTT_EXPRESSO_ID && CTT_TEXTS.includes(key)
+    ? `ecommerce.orders.pickup.ctt.${key}`
+    : `ecommerce.orders.pickup.${key}`;
+}
+
+/** The message id of a point search error for the provider searched. */
+export function pickupSearchErrorId(code: string, providerId: string | null | undefined): string {
+  return providerId === CTT_EXPRESSO_ID && CTT_SEARCH_ERRORS.includes(code)
+    ? `ecommerce.orders.pickup.ctt.errors.${code}`
+    : `ecommerce.orders.errors.${code}`;
+}
 
 /** A Portuguese postal code (`NNNN-NNN`, the dash optional) as `NNNN-NNN`; null otherwise. */
 export function normalizePickupPostalCode(raw: string): string | null {
@@ -94,12 +130,18 @@ export function storeSelection(store: PickupStore): PickupSelection {
   return { point: { ...store, openingHours: [] }, postalCode: '' };
 }
 
-const pickupKind = (m: MethodRef | null | undefined): 'STORE' | 'DPD' | null =>
-  isStorePickupMethod(m) ? 'STORE' : m?.providerId === 'dpd-portugal' && m?.serviceId === 'PICKUP' ? 'DPD' : null;
+const pickupKind = (m: MethodRef | null | undefined): 'STORE' | 'DPD' | 'CTT' | null =>
+  isStorePickupMethod(m)
+    ? 'STORE'
+    : m?.providerId === 'dpd-portugal' && m?.serviceId === 'PICKUP'
+      ? 'DPD'
+      : isCttPointMethod(m)
+        ? 'CTT'
+        : null;
 
 /**
  * Whether the order's stored point counts for `option` (as the server keeps it): only when the
- * order's method takes the same kind of point (a DPD point is no store, and the other way round).
+ * order's method takes the same kind of point (DPD, store or CTT: each is its own kind).
  */
 export function orderPointKept(
   orderMethod: MethodRef | null | undefined,

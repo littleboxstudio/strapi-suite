@@ -7,6 +7,10 @@ import { STRIPE_WEBHOOK_SUBPATH } from '../../../middlewares/ecommerceRawBody';
 import { handleDomainError as handleSharedDomainError } from './errors';
 import { MAX_LOGO_BYTES } from '../../../services/modules/ecommerce/domain/imageProcessing';
 import { withStoreRegions } from '../../../services/modules/ecommerce/domain/storePickup';
+import { CTT_EXPRESSO_ID } from '../../../services/modules/ecommerce/domain/cttServices';
+import { syncCttPointsNow, triggerCttPointsFirstCopy } from '../../../services/modules/ecommerce/providers/carriers/ctt/jobs';
+import { cttValidationExclusive, generateCttValidationExamples } from '../../../services/modules/ecommerce/providers/carriers/ctt/validationExamples';
+import { EcommerceCarrierError } from '../../../services/modules/ecommerce/errors';
 
 const EcommerceSettingsController = ({ strapi }: { strapi: Core.Strapi }) => {
   const service = (name: string): any => strapi.plugin(PLUGIN_ID).service(name);
@@ -31,6 +35,14 @@ const EcommerceSettingsController = ({ strapi }: { strapi: Core.Strapi }) => {
     } catch (err) {
       return handleDomainError(ctx, err);
     }
+  };
+
+  /**
+   * Spec 5.1: the first CTT points copy when a point service is (or becomes) active on an active
+   * integration. Runs after the answer (never blocks or fails the save); it checks the rest itself.
+   */
+  const cttPointsFirstCopy = () => {
+    setImmediate(() => void triggerCttPointsFirstCopy(strapi));
   };
 
   return {
@@ -124,7 +136,11 @@ const EcommerceSettingsController = ({ strapi }: { strapi: Core.Strapi }) => {
     setIntegrationActive: (ctx: any) => {
       const { active } = body(ctx);
       if (typeof active !== 'boolean') return ctx.badRequest('active must be a boolean');
-      return respond(ctx, () => settings().setActive(ctx.params.id, active, userId(ctx)));
+      return respond(ctx, async () => {
+        const view = await settings().setActive(ctx.params.id, active, userId(ctx));
+        if (active && ctx.params.id === CTT_EXPRESSO_ID) cttPointsFirstCopy();
+        return view;
+      });
     },
     testIntegration: (ctx: any) => respond(ctx, () => settings().testConnection(ctx.params.id)),
     integrationLookups: (ctx: any) =>
@@ -144,6 +160,74 @@ const EcommerceSettingsController = ({ strapi }: { strapi: Core.Strapi }) => {
       respond(ctx, () => settings().deleteManualMethod(Number(ctx.params.id), userId(ctx)), true),
     getDpdServices: (ctx: any) => respond(ctx, () => settings().getDpdServices()),
     saveDpdServices: (ctx: any) => respond(ctx, () => settings().saveDpdServices(body(ctx), userId(ctx))),
+    getCttServices: (ctx: any) => respond(ctx, () => settings().getCttServices()),
+    saveCttServices: (ctx: any) =>
+      respond(ctx, async () => {
+        const saved = await settings().saveCttServices(body(ctx), userId(ctx));
+        if (saved?.active) cttPointsFirstCopy();
+        return saved;
+      }),
+    /**
+     * POST /carriers/ctt-expresso/pickup-points/sync → `{ count, syncedAt }` (CTT_POINTS_SYNC_FAILED
+     * keeps the old copy), or `{ alreadyRunning: true }` while the daily job or first copy runs.
+     */
+    syncCttPickupPoints: (ctx: any) => respond(ctx, () => syncCttPointsNow(strapi)),
+    /** GET /carriers/ctt-expresso/pickup-points/status → `{ count, syncedAt }` (null before the first copy). */
+    cttPickupPointsStatus: (ctx: any) =>
+      respond(ctx, () => service('EcommerceCttPickupPointService').status()),
+    /**
+     * POST /carriers/ctt-expresso/validation-examples → the zip of the validation flows (spec 12,
+     * Ruling 17), sandbox only (`CTT_SANDBOX_ONLY`). It creates real sandbox shipments but no order,
+     * shipment or module row. The point services use a point of the module's copy (searched near the
+     * sender) when there is one. Takes up to ~1 min, within the generator's own time budget (240 s,
+     * below Node's default 300 s `requestTimeout`). Logs only the counts.
+     */
+    cttValidationExamples: async (ctx: any) => {
+      try {
+        const run = await cttValidationExclusive(async () => {
+          const runtime = await settings().getRuntime(CTT_EXPRESSO_ID);
+          if (!runtime) throw new EcommerceCarrierError('CARRIER_NOT_CONFIGURED', 'CTT Expresso is not configured.');
+          const senderPostalCode = String(runtime.config?.senderPostalCode ?? '').trim();
+          return generateCttValidationExamples({
+            runtime,
+            localPoint: async () => {
+              const found: any[] = await service('EcommerceCttPickupPointService').search({
+                postalCode: senderPostalCode || '1000-001',
+              });
+              // Never a Phone House (PuP IDs starting with 2): it is never offered.
+              const point = found.find((p) => p && p.type && !String(p.id).startsWith('2'));
+              return point
+                ? { id: point.id, name: point.name, address: point.address, postalCode: point.postalCode, city: point.city }
+                : null;
+            },
+          });
+        });
+        if ('alreadyRunning' in run) {
+          ctx.status = 409;
+          ctx.body = {
+            data: null,
+            error: {
+              status: 409,
+              name: 'ConflictError',
+              message: 'A validation run is already in progress',
+              details: { code: 'CTT_VALIDATION_RUNNING', alreadyRunning: true },
+            },
+          };
+          return;
+        }
+        const out = run;
+        const count = (status: string) => out.flows.filter((f) => f.status === status).length;
+        strapi.log?.info?.(
+          `[ecommerce:ctt] validation examples: ${out.flows.length} flows, ${count('FAILED')} failed, ${count('SKIPPED')} skipped`
+        );
+        ctx.type = 'application/zip';
+        ctx.set('Content-Disposition', `attachment; filename="${out.filename}"`);
+        ctx.set('Cache-Control', 'private, no-store');
+        ctx.body = out.zip;
+      } catch (err) {
+        return handleDomainError(ctx, err);
+      }
+    },
     getStorePickup: (ctx: any) => respond(ctx, async () => withStoreRegions(await settings().getStorePickup())),
     saveStorePickup: (ctx: any) =>
       respond(ctx, async () => {

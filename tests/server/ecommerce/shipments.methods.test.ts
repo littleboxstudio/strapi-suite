@@ -96,7 +96,9 @@ function setup(opts: Opts = {}) {
   settings.getRuntime = async (id: string) => {
     if (id === 'dpd-portugal') return state.dpd;
     if (id === 'ctt-expresso') {
-      return state.active.includes('ctt-expresso') ? { active: true, config: {}, secrets: {} } : null;
+      return state.active.includes('ctt-expresso')
+        ? { active: true, config: { services: { EM_2_DIAS: { active: true, name: { en: 'In 2 Days', pt: 'Em 2 Dias' } } } }, secrets: {} }
+        : null;
     }
     if (id === 'manual') return { active: state.active.includes('manual'), config: {}, secrets: {} };
     return baseRuntime(id);
@@ -204,7 +206,7 @@ describe('shipMethods', () => {
       // No Portuguese name: the default locale.
       { providerId: 'manual', serviceId: '2', name: 'Courier', kind: 'MANUAL', original: true },
       { providerId: 'dpd-portugal', serviceId: 'EXPRESS', name: 'DPD Casa', kind: 'CARRIER', original: false, parcels: true },
-      { providerId: 'ctt-expresso', serviceId: null, name: 'CTT Expresso', kind: 'CARRIER', original: false },
+      { providerId: 'ctt-expresso', serviceId: 'EM_2_DIAS', name: 'Em 2 Dias', kind: 'CARRIER', original: false, parcels: true },
     ]);
   });
 
@@ -273,14 +275,15 @@ describe('shipMethods', () => {
     ]);
   });
 
-  it('CTT carries the order service when the order is a CTT one; manual methods need the manual integration', async () => {
+  it('CTT lists its active services and the order service first as the original, even when switched off since', async () => {
     const { c, ships, state } = setup();
     const { id } = await paidOrder(c, { providerId: 'manual', serviceId: '1' });
-    setMethod(c, id, { providerId: 'ctt-expresso', serviceId: 'EMS', name: 'CTT 24h' });
+    setMethod(c, id, { providerId: 'ctt-expresso', serviceId: 'EMS_ECONOMY', name: 'CTT 24h' });
     state.active = ['ctt-expresso'];
     const { methods } = await ships.shipMethods(id, 'en');
     expect(methods).toEqual([
-      { providerId: 'ctt-expresso', serviceId: 'EMS', name: 'CTT Expresso', kind: 'CARRIER', original: true },
+      { providerId: 'ctt-expresso', serviceId: 'EMS_ECONOMY', name: 'CTT 24h', kind: 'CARRIER', original: true, parcels: true },
+      { providerId: 'ctt-expresso', serviceId: 'EM_2_DIAS', name: 'In 2 Days', kind: 'CARRIER', original: false, parcels: true },
     ]);
   });
 

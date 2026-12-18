@@ -100,6 +100,7 @@ a 1-hour grace; nothing ever cancels an order.
 | GET | `/cart` | S | `cart.quote` | the stored cart |
 | POST | `/cart/quote` | S | `cart.quote` | cart (0–100 lines; empty → empty quote) → `PublicQuote` |
 | GET | `/shipping/pickup-points?postalCode=&country=` | S | `cart.quote` | → `{ points: PickupPoint[] }` (see *Pickup points* below) |
+| GET | `/shipping/ctt/pickup-points?postalCode=` | S | `cart.quote` | → `{ points: CttPickupPoint[] }` (see *CTT points* below) |
 | POST | `/discounts/apply` | S | `discount.apply` | cart + `{ code }` → `{ code, status, message, applied, quote }` |
 | POST | `/store-credit/check` | S | `storeCredit.check` | `{ code, email }` → `{ balance, expiresAt }` |
 | POST | `/checkout/email-verification` | S | `email.send` | `{ email, locale }` → `202 { expiresAt }` |
@@ -168,8 +169,11 @@ counts, costs, audit or history, nor any backoffice URL.
   `tag`; a repeated `category` or `collection` → `400 invalid`.
 - `sort`: `newest` (default), `oldest`, `name_asc`, `name_desc`, `price_asc` (lowest active-variant
   price), `price_desc` (highest), `best_selling` (units sold in the last 90 days in paid orders,
-  returns and gifts excluded). Ties by newest. With `collection` and no `sort`, the collection's own
-  order applies (manual collections: the admin's order).
+  returns and gifts excluded), `manual` (the catalog order the admin sets in the product list, by drag and drop or *Move to position*:
+  the global product order, whatever the `category` / `collection` filters; products never ordered
+  come last, oldest first). Ties by newest (`manual`: by oldest). With `collection` and no `sort`,
+  the collection's own order applies (manual collections: the admin's order of the collection).
+  Any other value → `400` with `invalid_sort` on `sort`.
 
 **Answers.** `PublicProductListItem`: `{ id, slug, name, shortDescription, image, priceMin,
 priceMax, compareAtPriceMin, currency, available, category, tags }`.
@@ -219,13 +223,51 @@ Answers are cached in memory per postal code for 10 minutes.
 | 502 | `PICKUP_SEARCH_FAILED` | DPD failed or did not answer in time: retry |
 
 Shipping options (`shippingOptions`, `selectedShipping`) carry `requiresPickupPoint: true` only
-for DPD Pickup and Store pickup; the field is absent on every other option.
+for DPD Pickup, Store pickup and the CTT Point services; the field is absent on every other option.
 
 Store pickup options (`providerId: "store-pickup"`, `serviceId: "STORE"`) also carry
 `pickupPoints`: the shop's stores in the address's country and zone, each
 `{ id, name, address, address2, postalCode, city, country }` (up to 100, no opening hours). The
-rule for the storefront: if the option has `pickupPoints`, show that list; otherwise search
+rule for the storefront: if the option has `pickupPoints`, show that list; if its `providerId` is
+`ctt-expresso`, search `/shipping/ctt/pickup-points` (*CTT points* below); otherwise search
 `/shipping/pickup-points` (DPD). The field is absent on every other option.
+
+### CTT points
+
+`GET /shipping/ctt/pickup-points?postalCode=NNNN-NNN` lists CTT Expresso points (CTT stores, CTT
+posts, Payshop agents and CTT24H lockers) for the CTT Point services (`providerId: "ctt-expresso"`,
+`serviceId` `EM_2_DIAS_PONTO` or `PARA_AMANHA_PONTO`). It is the CTT module's own endpoint: DPD's
+`/shipping/pickup-points` never returns CTT points, and this one never returns DPD's. Same token,
+session and `cart.quote` limit as the other storefront routes. `postalCode` is `NNNN-NNN` or
+`NNNNNNN` (Portugal only).
+
+```json
+{ "points": [{ "id": "8810363", "name": "Loja CTT Lousã", "address": "PRAÇA CANDIDO DOS REIS Nº 5",
+  "address2": null, "postalCode": "3200-999", "city": "Lousã", "country": "PT", "type": "STORE",
+  "openingHours": [{ "day": 1, "from": "09:00", "to": "12:30" }, { "day": 1, "from": "14:00", "to": "18:00" }] }] }
+```
+
+- `type`: `STORE` (Loja CTT), `POST` (Posto CTT), `PAYSHOP` (Payshop agent) or `LOCKER` (CTT24H
+  locker); the shop chooses which types it offers.
+- `day` is 1 (Monday) to 7 (Sunday), up to two intervals a day; a day without one is closed.
+  A locker open all day has `00:00`–`23:59`.
+- The answer comes from the shop's daily copy of CTT's list (no CTT call per search): up to 10
+  points, those of the same 4-digit postal code first (by name), then the nearest. Points on
+  vacation today are left out. No point of the offered types is `points: []`.
+
+| Status | `details.code` | When |
+|---|---|---|
+| 400 | `INVALID_POSTAL_CODE` | `postalCode` missing, or neither `NNNN-NNN` nor `NNNNNNN` |
+| 400 | `PICKUP_NOT_AVAILABLE` | CTT Expresso is inactive, neither CTT Point service is active, or none has a rate for the postal code (Portugal's base, or its zone's) |
+| 502 | `PICKUP_POINTS_UNAVAILABLE` | the shop has no copy of the CTT points yet: retry later |
+
+The CTT services come in the `shippingOptions` of `POST /cart/quote` like any other carrier
+(`providerId: "ctt-expresso"`, priced from the shop's own rate tables: quoting never calls CTT).
+The two point services, `EM_2_DIAS_PONTO` and `PARA_AMANHA_PONTO`, carry `requiresPickupPoint: true`
+and are offered only for Portugal; the other CTT services (`EM_2_DIAS`, `PARA_AMANHA`,
+`EMS_ECONOMY`, `EMS_INTERNACIONAL`) deliver to the address and never carry it. The storefront shows
+the point search for the selected point service, and sends the chosen `id` as `pickupPointId` in
+`POST /orders` (see *Pickup at checkout*).
 
 ### Pickup at checkout
 
@@ -238,6 +280,12 @@ Portugal). With any other method, `pickupPointId` and `pickupPostalCode` are ign
 
 Store pickup takes `pickupPointId` from the option's `pickupPoints` list (the store `id`);
 `pickupPostalCode` is ignored.
+
+The CTT Point services (`ctt-expresso`, `EM_2_DIAS_PONTO` / `PARA_AMANHA_PONTO`) take
+`pickupPointId` from `/shipping/ctt/pickup-points` (the PuP ID). The server confirms it against the
+shop's copy of the CTT points, with no CTT call: the point must be of a type the shop offers and
+not on vacation today, else `PICKUP_POINT_INVALID`. `pickupPostalCode` is ignored, and a DPD point
+id is never a CTT point.
 
 The order then stores:
 
@@ -258,7 +306,9 @@ credit is used.
 | 400 | `PICKUP_POINT_INVALID` | `pickupPointId` | the search by that postal code does not return the id |
 | 400 | `INVALID_POSTAL_CODE` | `pickupPostalCode`, or `shippingAddress.postalCode` | the searched code is not a Portuguese postal code |
 | 400 | `PICKUP_NOT_AVAILABLE` | `shipping` | Pickup is not available for that postal code |
-| 502 | `PICKUP_SEARCH_FAILED` | — | DPD failed or did not answer in time: retry (never accepted unconfirmed) |
+| 502 | `PICKUP_SEARCH_FAILED` | — | DPD Pickup only: DPD failed or did not answer in time: retry (never accepted unconfirmed) |
+
+For the CTT Point services the codes are `PICKUP_POINT_REQUIRED` and `PICKUP_POINT_INVALID` (the id is not in the shop's copy, is of a type the shop does not offer, or is on vacation today); there is no `PICKUP_SEARCH_FAILED`, as no CTT call is made.
 
 ### Images
 
@@ -396,8 +446,8 @@ errors? } } }`. `errors` is a list of `{ path, code, detail? }`.
 | Status | `details.code` | Meaning |
 |---|---|---|
 | 400 | first field code (`required`, `invalid`, `invalid_locale`, `invalid_idempotency_key`, `VERIFICATION_CODE_INVALID`, `STORE_CREDIT_NOT_FOUND`, …) | invalid request |
-| 400 | `INVALID_POSTAL_CODE`, `PICKUP_NOT_AVAILABLE` | pickup point search: see *Pickup points* (section 5) |
-| 400 | `PICKUP_POINT_REQUIRED`, `PICKUP_POINT_INVALID` | DPD Pickup order: see *Pickup at checkout* (section 5) |
+| 400 | `INVALID_POSTAL_CODE`, `PICKUP_NOT_AVAILABLE` | pickup point search: see *Pickup points* and *CTT points* (section 5) |
+| 400 | `PICKUP_POINT_REQUIRED`, `PICKUP_POINT_INVALID` | pickup order (DPD Pickup, Store pickup, CTT Point): see *Pickup at checkout* (section 5) |
 | 400 | `PROMOTION_CODE_INVALID` | an entered code cannot be used: `errors[i] = { path: 'promotionCodes.<i>', detail: <public status> }` |
 | 401 | `SESSION_INVALID` | missing, unknown or expired session |
 | 403 | — | wrong BFF token |
@@ -411,7 +461,7 @@ errors? } } }`. `errors` is a list of `{ path, code, detail? }`.
 | 409 | `VERIFICATION_CONFLICT`, `IDEMPOTENCY_KEY_CONFLICT`, … | concurrent change: retry |
 | 429 | `RATE_LIMITED` | see section 7 (`Retry-After`) |
 | 429 | `VERIFICATION_LOCKED` | too many wrong codes (`Retry-After` until the code expires) |
-| 502 | `STRIPE_UNREACHABLE`, `STRIPE_REQUEST_FAILED`, `EMAIL_SEND_FAILED`, carrier codes (`PICKUP_SEARCH_FAILED`, …) | a provider failed: retry later |
+| 502 | `STRIPE_UNREACHABLE`, `STRIPE_REQUEST_FAILED`, `EMAIL_SEND_FAILED`, carrier codes (`PICKUP_SEARCH_FAILED` for DPD, `PICKUP_POINTS_UNAVAILABLE` for CTT points, …) | a provider failed: retry later |
 | 503 | `STRIPE_NOT_CONFIGURED`, `STOREFRONT_URL_MISSING`, `EMAIL_NOT_CONFIGURED` | the shop is not configured for this |
 | 500 | — | unexpected error (no details) |
 

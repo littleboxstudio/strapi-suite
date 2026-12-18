@@ -65,6 +65,14 @@ const SPECIFIC: Record<string, string[]> = {
     'shipment.trackingCode',
     'shipment.trackingUrl',
   ],
+  DELIVERY_STATUS_UPDATED: [
+    'shipment.items',
+    'shipment.carrier',
+    'shipment.trackingCode',
+    'shipment.trackingUrl',
+    'delivery.statusTitle',
+    'delivery.statusDescription',
+  ],
   READY_FOR_PICKUP: [
     'shipment.items',
     'shipment.isPartial',
@@ -123,8 +131,8 @@ const resolve = (data: unknown, path: string) =>
     .reduce<unknown>((acc, key) => (acc as Record<string, unknown> | undefined)?.[key], data);
 
 describe('email variable catalog', () => {
-  it('exports the twenty-three template types', () => {
-    expect(EMAIL_TEMPLATE_TYPES).toHaveLength(23);
+  it('exports the twenty-four template types', () => {
+    expect(EMAIL_TEMPLATE_TYPES).toHaveLength(24);
     expect([...EMAIL_TEMPLATE_TYPES].sort()).toEqual(Object.keys(SPECIFIC).sort());
   });
 

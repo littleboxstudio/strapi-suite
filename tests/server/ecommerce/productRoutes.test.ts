@@ -18,6 +18,7 @@ const expected: [string, string, string][] = [
   ['PUT', '/admin/ecommerce/images/order', P.productsManage],
   ['PUT', '/admin/ecommerce/images/:id/cover', P.productsManage],
   ['POST', '/admin/ecommerce/products/translate', P.productsManage],
+  ['PUT', '/admin/ecommerce/products/:id/position', P.productsManage],
 ];
 
 describe('ecommerce product routes', () => {
@@ -32,6 +33,10 @@ describe('ecommerce product routes', () => {
   it("'order' is registered before the ':id' image routes", () => {
     const at = (path: string) => routes.findIndex((x: any) => x.path === path);
     expect(at('/admin/ecommerce/images/order')).toBeLessThan(at('/admin/ecommerce/images/:id/cover'));
+  });
+
+  it('has no catalog-order routes besides the per-product position', () => {
+    expect(routes.some((x: any) => x.path === '/admin/ecommerce/products/order')).toBe(false);
   });
 
   it('are included in the admin routes', () => {

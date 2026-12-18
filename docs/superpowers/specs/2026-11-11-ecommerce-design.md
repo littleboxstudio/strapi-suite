@@ -419,7 +419,9 @@ Substitui as zonas de envio (removidas). A elegibilidade dos métodos é definid
   - um peso acima do último escalão torna o método indisponível para essa encomenda (não é erro:
     o método deixa de ser oferecido).
 - **Transportadoras via API (por exemplo, o CTT):** escolhem os mercados que servem; o preço vem
-  da cotação da API (a reavaliar quando chegar a documentação da API do CTT).
+  da cotação da API (a reavaliar quando chegar a documentação da API do CTT). Atualização: o CTT
+  Expresso não cota por API — os preços vêm das tabelas por serviço configuradas no backoffice; ver
+  [`2026-12-17-ctt-expresso-design.md`](2026-12-17-ctt-expresso-design.md).
 
 O contrato da API da loja não muda.
 
@@ -477,6 +479,9 @@ Implementar o capítulo de Configurações tal como está, com:
 - **CTT Expresso:** só a **estrutura**. O plugin regista-se no contrato comum, tem o formulário de
   credenciais e o teste de ligação, mas os métodos de API ficam por implementar (erro claro
   `NOT_IMPLEMENTED`) até o dono do produto fornecer a documentação e as credenciais **[Decisão]**.
+  A integração real do CTT Expresso (serviços, pontos de entrega, expedição, etiquetas e recolhas)
+  está especificada em [`2026-12-17-ctt-expresso-design.md`](2026-12-17-ctt-expresso-design.md),
+  que é a referência para o módulo e substitui esta nota **[Decisão, atualizada em 2026-12-17]**.
 - **Fornecedor Manual** de entregas (ver 4.3) na secção Métodos de entrega.
 - **Modelos de e-mail:** de origem em **inglês** **[Decisão]**. Cada modelo pode ter uma tradução
   (assunto e HTML) por cada locale configurado no Strapi. Envia no locale da encomenda, ou no locale

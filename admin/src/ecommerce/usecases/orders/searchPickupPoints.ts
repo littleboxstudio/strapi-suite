@@ -9,7 +9,8 @@ export default class SearchPickupPoints {
     this.gateway = Registry.getInstance().inject('ecommerceOrdersGateway');
   }
 
-  async execute(postalCode: string): Promise<PickupPoint[]> {
-    return (await this.gateway.searchPickupPoints(postalCode)).points;
+  /** `providerId`: the method's carrier (CTT points have their own search). */
+  async execute(postalCode: string, providerId?: string | null): Promise<PickupPoint[]> {
+    return (await this.gateway.searchPickupPoints(postalCode, providerId)).points;
   }
 }

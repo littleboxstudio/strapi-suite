@@ -258,10 +258,10 @@ describe('EcommerceShippingService', () => {
       expect(await s.quote(req())).toEqual({ options: [], failures: [], hint: null });
     });
 
-    it('CTT stub yields NOT_IMPLEMENTED and manual methods remain', async () => {
+    it('CTT without any service rate adds no option and no failure; manual methods remain', async () => {
       const s = setup({ carriers: ['manual', 'ctt-expresso'], methods: [method(1, { PT: FLAT(500) })] });
       const r = await s.quote(req());
-      expect(r.failures).toEqual([{ providerId: 'ctt-expresso', code: 'NOT_IMPLEMENTED' }]);
+      expect(r.failures).toEqual([]);
       expect(r.options).toHaveLength(1);
     });
 
@@ -311,7 +311,10 @@ describe('EcommerceShippingService', () => {
       __resetCarrierQuotersForTests();
       expect(getCarrierAdapter('m')).toBeUndefined();
       const ctt = getCarrierAdapter('ctt-expresso')!;
-      await expect(ctt.createShipment!({} as any, { config: {}, secrets: {} })).rejects.toMatchObject({ code: 'NOT_IMPLEMENTED' });
+      expect(ctt.deduplicatesByReference).toBe(false);
+      expect(ctt.cancelShipment).toBeUndefined();
+      // Tracking is implemented (Task 7): without credentials it refuses before any call.
+      await expect(ctt.track!({ externalId: '1', trackingCode: null }, { config: {}, secrets: {} })).rejects.toMatchObject({ code: 'CARRIER_NOT_CONFIGURED' });
     });
   });
   describe('zones', () => {

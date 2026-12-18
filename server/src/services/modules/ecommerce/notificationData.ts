@@ -8,6 +8,8 @@ import type { DomainEvent, DomainEventType } from './events';
 import type { OrderView } from './orders';
 import type { StoreSettings } from './settings';
 import { storeLogoVariables } from './domain/storeLogo';
+import { isDeliveryState, notifiesDeliveryState } from './domain/deliveryStates';
+import { deliveryStateText } from './email/deliveryStateTexts';
 import {
   DEFAULT_CURRENCY,
   formatMoney as formatCurrency,
@@ -29,6 +31,7 @@ export type NotificationTemplateType = Extract<
   | 'PARTIAL_SHIPMENT'
   | 'FULL_SHIPMENT'
   | 'TRACKING_UPDATED'
+  | 'DELIVERY_STATUS_UPDATED'
   | 'READY_FOR_PICKUP'
   | 'DELIVERY_CONFIRMATION'
   | 'INVOICE_AVAILABLE'
@@ -58,6 +61,9 @@ export function templateForEvent(event: Pick<DomainEvent, 'type' | 'payload'>): 
             ? 'FULL_SHIPMENT'
             : 'PARTIAL_SHIPMENT',
     SHIPMENT_TRACKING_UPDATED: () => 'TRACKING_UPDATED',
+    // DELIVERED keeps DELIVERY_CONFIRMATION (spec 9).
+    SHIPMENT_STATUS_CHANGED: () =>
+      isDeliveryState(p.status) && notifiesDeliveryState(p.status) ? 'DELIVERY_STATUS_UPDATED' : null,
     SHIPMENT_DELIVERED: () =>
       p.allDelivered === true && p.notify !== false ? 'DELIVERY_CONFIRMATION' : null,
     INVOICE_ISSUED: () =>
@@ -365,7 +371,8 @@ export function buildTemplateData(
       };
       break;
     }
-    case 'TRACKING_UPDATED': {
+    case 'TRACKING_UPDATED':
+    case 'DELIVERY_STATUS_UPDATED': {
       const s = extra.shipment ?? {};
       data.shipment = {
         items: shipmentItems(extra.shipment),
@@ -373,6 +380,12 @@ export function buildTemplateData(
         trackingCode: str(s.trackingCode),
         trackingUrl: str(s.trackingUrl),
       };
+      if (type === 'DELIVERY_STATUS_UPDATED') {
+        const text = isDeliveryState(p.status)
+          ? deliveryStateText(p.status, locale, typeof p.reason === 'string' ? p.reason : null)
+          : { title: '', description: '' };
+        data.delivery = { statusTitle: text.title, statusDescription: text.description };
+      }
       break;
     }
     case 'READY_FOR_PICKUP': {

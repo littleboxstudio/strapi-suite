@@ -107,6 +107,7 @@ const EcommerceStorefrontController = ({ strapi }: { strapi: Core.Strapi }) => {
   const sessions = () => service('EcommerceStorefrontSessionService');
   const checkout = () => service('EcommerceStorefrontCheckoutService');
   const pickup = () => service('EcommercePickupPointService');
+  const cttPickup = () => service('EcommerceCttPickupPointService');
   const shipping = () => service('EcommerceShippingService');
 
   const body = (ctx: any) => asObject(ctx.request?.body);
@@ -341,6 +342,13 @@ const EcommerceStorefrontController = ({ strapi }: { strapi: Core.Strapi }) => {
         return {
           body: { points: await pickup().search({ postalCode: postalCode ?? '', ...(country ? { country } : {}) }) },
         };
+      }),
+
+    /** GET /shipping/ctt/pickup-points?postalCode= → `{ points }` from the CTT module's copy (spec 5.3). */
+    cttPickupPoints: (ctx: any) =>
+      withOwner(ctx, 'public-session', 'cart.quote', {}, async () => {
+        const postalCode = optionalString(INVALID, 'postalCode', (ctx.query ?? {}).postalCode, MAX_POSTAL_CODE_LENGTH);
+        return { body: { points: await cttPickup().search({ postalCode: postalCode ?? '' }) } };
       }),
 
     /** POST /discounts/apply */

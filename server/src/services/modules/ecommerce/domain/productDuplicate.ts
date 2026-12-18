@@ -21,6 +21,8 @@ export type DuplicableProduct = {
     values: { key: string; translations: Record<string, { label: string }> }[];
   }[];
   variants: (ProductInput['variants'][number] & { optionValueKeys?: string[] })[];
+  hsCode?: string | null;
+  originCountry?: string | null;
 };
 
 /** `text` + `suffix`, `text` cut so the whole fits in a varchar(255). */
@@ -87,6 +89,8 @@ export function duplicateProductInput(product: DuplicableProduct, takenSkus: Set
     options,
     variants,
     categoryId: product.categoryId ?? null,
+    hsCode: product.hsCode ?? null,
+    originCountry: product.originCountry ?? null,
     tagIds: (product.tags ?? []).map((t) => t.id),
     collectionIds: (product.collections ?? []).filter((c) => c.type === 'MANUAL').map((c) => c.id),
   };

@@ -14,7 +14,7 @@ import {
 } from '@strapi/design-system';
 import { getTranslation } from '../../../../core/utils/getTranslation';
 import { useFormatCents } from '../../../hooks/useCurrency';
-import { isStorePickupMethod } from '../../../utils/pickupPoints';
+import { isStorePickupMethod, pickupTextId } from '../../../utils/pickupPoints';
 import { shippingLineError } from '../../../utils/createOrder';
 import {
   MAX_CREATE_SHIPPING_LINES,
@@ -138,7 +138,7 @@ const ShippingSection = ({
                               ? t('ecommerce.orders.pickup.store.current', {
                                   name: line.pickup.point.name,
                                 })
-                              : t('ecommerce.orders.pickup.current', {
+                              : t(pickupTextId('current', line.providerId), {
                                   name: line.pickup.point.name,
                                   id: line.pickup.point.id,
                                 })}

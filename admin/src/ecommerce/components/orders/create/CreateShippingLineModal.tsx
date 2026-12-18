@@ -18,7 +18,7 @@ import {
   shippingLineDraftToInput,
   shippingOptionKey,
 } from '../../../utils/orderEditing';
-import { keptPickup, storeChoices } from '../../../utils/pickupPoints';
+import { keptPickup, pickupTextId, storeChoices } from '../../../utils/pickupPoints';
 import { shippingLineFromOption } from '../../../utils/createOrder';
 import type { DraftShippingLine } from '../../../utils/orderForm';
 import type { PickupSelection, ShippingQuote } from '../../../orderTypes';
@@ -235,11 +235,12 @@ const CreateShippingLineModal = ({
                         {t(
                           stores
                             ? 'ecommerce.orders.pickup.store.title'
-                            : 'ecommerce.orders.pickup.title'
+                            : pickupTextId('title', option.providerId)
                         )}
                       </Typography>
                       <PickupPointPicker
                         stores={stores}
+                        providerId={option.providerId}
                         hint={t('ecommerce.orders.pickup.store.required')}
                         initialPostalCode={point?.postalCode || postalCode}
                         value={point}
