@@ -30,7 +30,6 @@ const expected: [string, string, string, string][] = [
   ['PUT', `${B}/carriers/ctt-expresso/services`, 'saveCttServices', P.settingsManage],
   ['POST', `${B}/carriers/ctt-expresso/pickup-points/sync`, 'syncCttPickupPoints', P.settingsManage],
   ['GET', `${B}/carriers/ctt-expresso/pickup-points/status`, 'cttPickupPointsStatus', P.settingsRead],
-  ['POST', `${B}/carriers/ctt-expresso/validation-examples`, 'cttValidationExamples', P.settingsManage],
   ['GET', `${B}/carriers/store-pickup/config`, 'getStorePickup', P.settingsRead],
   ['PUT', `${B}/carriers/store-pickup/config`, 'saveStorePickup', P.settingsManage],
   ['GET', `${B}/cron-runs`, 'listCronRuns', P.settingsRead],

@@ -21,7 +21,6 @@ import FetchCttServices from '../../usecases/settings/fetchCttServices';
 import SaveCttServices from '../../usecases/settings/saveCttServices';
 import FetchCttPointsStatus from '../../usecases/settings/fetchCttPointsStatus';
 import SyncCttPoints from '../../usecases/settings/syncCttPoints';
-import GenerateCttValidation from '../../usecases/settings/generateCttValidation';
 import FetchSettingsLocales from '../../usecases/settings/fetchSettingsLocales';
 import { CttServiceModal } from './CttServiceModal';
 import { extractFieldErrors } from '../../utils/productForm';
@@ -34,9 +33,6 @@ import {
   cttPointsSyncNotice,
   cttServicesErrorMap,
   cttSettingsError,
-  cttValidationFilename,
-  isCttSandboxUrl,
-  isCttValidationRunning,
   withCttServiceActive,
 } from '../../utils/cttServicesForm';
 import type { ManualMethodErrors } from '../../utils/manualMethodForm';
@@ -51,13 +47,11 @@ type Props = {
   /** Whether the CTT Expresso integration is active (the server turns it off with no service). */
   integrationActive: boolean;
   onIntegrationActiveChange: (active: boolean) => void;
-  /** The saved base URL: the validation examples only run against the sandbox. */
-  baseUrl: unknown;
 };
 
 /**
  * The CTT Expresso part of its card (spec 3): the six services with their own names, product
- * codes and rate tables, the CTT Points copy ("Atualizar pontos") and the validation examples.
+ * codes and rate tables, and the CTT Points copy ("Atualizar pontos").
  * Every services save sends all six services.
  */
 const CttServicesSection = ({
@@ -65,7 +59,6 @@ const CttServicesSection = ({
   markets,
   integrationActive,
   onIntegrationActiveChange,
-  baseUrl,
 }: Props) => {
   const { formatMessage, formatDate } = useIntl();
   const { toggleNotification } = useNotification();
@@ -81,7 +74,6 @@ const CttServicesSection = ({
   const [points, setPoints] = useState<CttPointsStatus | null>(null);
   const [pointsError, setPointsError] = useState(false);
   const [syncing, setSyncing] = useState(false);
-  const [generating, setGenerating] = useState(false);
 
   useEffect(() => {
     let cancelled = false;
@@ -235,32 +227,6 @@ const CttServicesSection = ({
     }
   };
 
-  const generateValidation = async () => {
-    if (generating) return;
-    setGenerating(true);
-    try {
-      const blob = await new GenerateCttValidation().execute();
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement('a');
-      a.href = url;
-      a.download = cttValidationFilename();
-      a.click();
-      setTimeout(() => URL.revokeObjectURL(url), 60_000);
-      toggleNotification({ type: 'success', message: t('ecommerce.settings.ctt.validation.generated') });
-    } catch (err) {
-      if (isCttValidationRunning(err)) {
-        toggleNotification({ type: 'warning', message: t('ecommerce.settings.ctt.validation.alreadyRunning') });
-        return;
-      }
-      toggleNotification({
-        type: 'danger',
-        message: errorText(err, 'ecommerce.settings.ctt.validation.error'),
-      });
-    } finally {
-      setGenerating(false);
-    }
-  };
-
   const canEdit = !readOnly && locales !== null;
 
   const nameOf = (service: CttService) =>
@@ -382,7 +348,6 @@ const CttServicesSection = ({
     );
   };
 
-  const sandbox = isCttSandboxUrl(baseUrl);
 
   /** Turning off the last active service of an active integration deactivates it. */
   const disablesIntegration =
@@ -417,32 +382,6 @@ const CttServicesSection = ({
           </Flex>
         </Flex>
       </Box>
-
-      {!readOnly && (
-        <Box background="neutral100" hasRadius padding={4}>
-          <Flex direction="column" alignItems="stretch" gap={2}>
-            <Typography variant="delta" tag="h3">
-              {t('ecommerce.settings.ctt.validation.title')}
-            </Typography>
-            <Typography variant="omega" textColor="neutral600">
-              {t('ecommerce.settings.ctt.validation.description')}
-            </Typography>
-            <Typography variant="pi" textColor={sandbox ? 'neutral600' : 'warning600'}>
-              {t('ecommerce.settings.ctt.validation.sandboxOnly')}
-            </Typography>
-            <Flex>
-              <Button
-                variant="secondary"
-                onClick={generateValidation}
-                loading={generating}
-                disabled={!sandbox}
-              >
-                {t('ecommerce.settings.ctt.validation.generate')}
-              </Button>
-            </Flex>
-          </Flex>
-        </Box>
-      )}
 
       {editing && services && locales && canEdit && (
         <CttServiceModal

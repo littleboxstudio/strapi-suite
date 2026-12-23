@@ -76,7 +76,6 @@ const cttExpresso: ProviderDefinition = {
     field('senderEmail', 'string', true),
     field('senderMobile', 'string', false),
     field('atCode', 'string', false),
-    field('pointTypes', 'string', false, { default: '8,9,3,4' }),
     field('exportType', 'select', false, {
       default: 'Permanent',
       options: ['Permanent', 'TemporaryPassiveImprovement', 'TemporaryExhibition'],
@@ -86,6 +85,8 @@ const cttExpresso: ProviderDefinition = {
       options: ['Goods', 'Gift', 'Samples', 'Documents', 'Others'],
     }),
     field('nonDeliveryCase', 'select', false, { default: 'GiveBack', options: ['GiveBack', 'ToAbandon'] }),
+    // Last: a column of checkboxes, one point type per line (half width, as every field).
+    field('pointTypes', 'string', false, { default: '8,9,3,4' }),
   ],
   testConnection: testCttConnection,
 };

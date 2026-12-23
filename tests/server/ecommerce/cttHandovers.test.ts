@@ -151,7 +151,7 @@ const docRows = (c: Commerce) => c.tables[UIDS.cttDocument];
 
 const PICKUP = {
   date: '2099-12-21',
-  period: '10-13' as const,
+  period: 'ALL_DAY' as const,
   contactName: 'Rita',
   phone: '220000000',
   email: 'loja@example.com',
@@ -386,7 +386,7 @@ describe('closeAtStore', () => {
 });
 
 describe('requestPickup', () => {
-  it('sends NewOfferPickUp with the objects, period EMSE037.01.60, and stores the handover and certificate', async () => {
+  it('sends NewOfferPickUp with the objects, no period (all day), and stores the handover and certificate', async () => {
     const { c, handovers, ctt } = setup();
     const a = seedShipment(c);
     const b = seedShipment(c);
@@ -395,7 +395,7 @@ describe('requestPickup', () => {
     expect(ctt.bodies).toHaveLength(1);
     const { action, body } = ctt.bodies[0];
     expect(action).toBe('"http://tempuri.org/IRecolhasWS/NewOfferPickUp"');
-    expect(body).toContain('<ctt3:PickUpPeriod>EMSE037.01.60</ctt3:PickUpPeriod>');
+    expect(body).not.toContain('PickUpPeriod');
     // The reservation exists before CTT is called: its id is the reference.
     expect(body).toContain(`<ctt3:ClientRef>LB-PCK-${handoverRows(c)[0].id}</ctt3:ClientRef>`);
     expect(body).toContain('<ctt3:Date>2099-12-21</ctt3:Date>');
@@ -410,7 +410,7 @@ describe('requestPickup', () => {
       objectCodes: [`DA${a}PT`, `DA${b}PT`],
       pickupId: '35837/26',
       pickupDate: '2099-12-21',
-      pickupPeriod: '10-13',
+      pickupPeriod: 'ALL_DAY',
       proposedDate: null,
       actor: 'user:3',
     });
@@ -491,6 +491,15 @@ describe('requestPickup', () => {
     expect(err).toBeInstanceOf(EcommerceValidationError);
     expect(err.errors.map((e: any) => e.path).sort()).toEqual(['contactName', 'date', 'heightCm', 'period', 'phone']);
     expect(ctt.fetch).not.toHaveBeenCalled();
+  });
+
+  it('a pickup without a period is for the whole day (09:00–19:00)', async () => {
+    const { c, handovers, ctt } = setup();
+    const a = seedShipment(c);
+    const { period: _period, ...noPeriod } = PICKUP;
+    await handovers.requestPickup([a], noPeriod as any, 'user:1');
+    expect(ctt.bodies[0].body).not.toContain('PickUpPeriod');
+    expect(handoverRows(c)[0].pickupPeriod).toBe('ALL_DAY');
   });
 });
 

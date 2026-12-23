@@ -10,8 +10,6 @@ import {
   Grid,
   Loader,
   Modal,
-  SingleSelect,
-  SingleSelectOption,
   Table,
   Tbody,
   Td,
@@ -36,7 +34,6 @@ import FetchCttUnresolved from '../../usecases/ctt/fetchCttUnresolved';
 import ConfirmCttHandover from '../../usecases/ctt/confirmCttHandover';
 import ReleaseCttHandover from '../../usecases/ctt/releaseCttHandover';
 import {
-  CTT_PICKUP_PERIODS,
   cttErrorDetail,
   cttErrorMessageId,
   certificateLinks,
@@ -50,7 +47,7 @@ import {
   type CttPickupDraft,
   type CttPickupField,
 } from '../../utils/cttHandovers';
-import type { CttHandover, CttHandoverResult, CttPending, CttPendingShipment, CttPickupPeriod } from '../../cttTypes';
+import type { CttHandover, CttHandoverResult, CttPending, CttPendingShipment } from '../../cttTypes';
 
 type PageInfo = { page: number; pageCount: number };
 
@@ -597,23 +594,6 @@ const CttHandoverPage = () => {
                         onChange={(e: any) => edit('date', e.target.value)}
                       />
                       <Field.Error />
-                    </Field.Root>
-                  </Grid.Item>
-                  <Grid.Item col={6} s={12} direction="column" alignItems="stretch">
-                    <Field.Root name="period" required>
-                      <Field.Label>{t('ecommerce.ctt.pickup.fields.period')}</Field.Label>
-                      <SingleSelect
-                        value={pickup.period}
-                        onChange={(value: string | number) =>
-                          setPickup((prev) => (prev ? { ...prev, period: String(value) as CttPickupPeriod } : prev))
-                        }
-                      >
-                        {CTT_PICKUP_PERIODS.map((p) => (
-                          <SingleSelectOption key={p} value={p}>
-                            {t(`ecommerce.ctt.periods.${p}`)}
-                          </SingleSelectOption>
-                        ))}
-                      </SingleSelect>
                     </Field.Root>
                   </Grid.Item>
                   <Grid.Item col={6} s={12} direction="column" alignItems="stretch">

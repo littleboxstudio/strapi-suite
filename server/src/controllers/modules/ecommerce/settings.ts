@@ -9,8 +9,6 @@ import { MAX_LOGO_BYTES } from '../../../services/modules/ecommerce/domain/image
 import { withStoreRegions } from '../../../services/modules/ecommerce/domain/storePickup';
 import { CTT_EXPRESSO_ID } from '../../../services/modules/ecommerce/domain/cttServices';
 import { syncCttPointsNow, triggerCttPointsFirstCopy } from '../../../services/modules/ecommerce/providers/carriers/ctt/jobs';
-import { cttValidationExclusive, generateCttValidationExamples } from '../../../services/modules/ecommerce/providers/carriers/ctt/validationExamples';
-import { EcommerceCarrierError } from '../../../services/modules/ecommerce/errors';
 
 const EcommerceSettingsController = ({ strapi }: { strapi: Core.Strapi }) => {
   const service = (name: string): any => strapi.plugin(PLUGIN_ID).service(name);
@@ -175,59 +173,6 @@ const EcommerceSettingsController = ({ strapi }: { strapi: Core.Strapi }) => {
     /** GET /carriers/ctt-expresso/pickup-points/status → `{ count, syncedAt }` (null before the first copy). */
     cttPickupPointsStatus: (ctx: any) =>
       respond(ctx, () => service('EcommerceCttPickupPointService').status()),
-    /**
-     * POST /carriers/ctt-expresso/validation-examples → the zip of the validation flows (spec 12,
-     * Ruling 17), sandbox only (`CTT_SANDBOX_ONLY`). It creates real sandbox shipments but no order,
-     * shipment or module row. The point services use a point of the module's copy (searched near the
-     * sender) when there is one. Takes up to ~1 min, within the generator's own time budget (240 s,
-     * below Node's default 300 s `requestTimeout`). Logs only the counts.
-     */
-    cttValidationExamples: async (ctx: any) => {
-      try {
-        const run = await cttValidationExclusive(async () => {
-          const runtime = await settings().getRuntime(CTT_EXPRESSO_ID);
-          if (!runtime) throw new EcommerceCarrierError('CARRIER_NOT_CONFIGURED', 'CTT Expresso is not configured.');
-          const senderPostalCode = String(runtime.config?.senderPostalCode ?? '').trim();
-          return generateCttValidationExamples({
-            runtime,
-            localPoint: async () => {
-              const found: any[] = await service('EcommerceCttPickupPointService').search({
-                postalCode: senderPostalCode || '1000-001',
-              });
-              // Never a Phone House (PuP IDs starting with 2): it is never offered.
-              const point = found.find((p) => p && p.type && !String(p.id).startsWith('2'));
-              return point
-                ? { id: point.id, name: point.name, address: point.address, postalCode: point.postalCode, city: point.city }
-                : null;
-            },
-          });
-        });
-        if ('alreadyRunning' in run) {
-          ctx.status = 409;
-          ctx.body = {
-            data: null,
-            error: {
-              status: 409,
-              name: 'ConflictError',
-              message: 'A validation run is already in progress',
-              details: { code: 'CTT_VALIDATION_RUNNING', alreadyRunning: true },
-            },
-          };
-          return;
-        }
-        const out = run;
-        const count = (status: string) => out.flows.filter((f) => f.status === status).length;
-        strapi.log?.info?.(
-          `[ecommerce:ctt] validation examples: ${out.flows.length} flows, ${count('FAILED')} failed, ${count('SKIPPED')} skipped`
-        );
-        ctx.type = 'application/zip';
-        ctx.set('Content-Disposition', `attachment; filename="${out.filename}"`);
-        ctx.set('Cache-Control', 'private, no-store');
-        ctx.body = out.zip;
-      } catch (err) {
-        return handleDomainError(ctx, err);
-      }
-    },
     getStorePickup: (ctx: any) => respond(ctx, async () => withStoreRegions(await settings().getStorePickup())),
     saveStorePickup: (ctx: any) =>
       respond(ctx, async () => {

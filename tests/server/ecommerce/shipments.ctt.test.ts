@@ -211,6 +211,17 @@ describe('CTT Expresso shipments', () => {
     expect(JSON.stringify(await c.orders.get(id))).not.toContain('ctt-doc:');
   });
 
+  it('one parcel per shipment: parcels sent for a CTT shipment are ignored (Quantity 1, metadata 1)', async () => {
+    const { c, ships, ctt } = setup();
+    const { id, lineId } = await paidCttOrder(c, 'EM_2_DIAS', 2);
+    await ships.create(id, carrier(lineId, 2, 'k1', { parcels: 3 }), 'user:1');
+
+    // CTT production creates objects volume by volume (several per shipment is a paid service).
+    expect(ctt.bodies[0]).toContain('<ctt1:Quantity>1</ctt1:Quantity>');
+    expect(ctt.bodies[0]).not.toContain('<ctt1:Quantity>3</ctt1:Quantity>');
+    expect(rows(c)[0].metadata).toMatchObject({ parcels: 1 });
+  });
+
   it('getLabel returns the stored PDF without calling CTT', async () => {
     const { c, ships, ctt } = setup();
     const { id, lineId } = await paidCttOrder(c);

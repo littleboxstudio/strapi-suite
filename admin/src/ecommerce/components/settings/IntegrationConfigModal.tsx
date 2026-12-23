@@ -364,7 +364,7 @@ const IntegrationConfigModal = ({
       const text = typeof value === 'string' ? value : '';
       const chosen = text.trim() === '' ? [] : parseCttPointTypes(text);
       return (
-        <Flex gap={4} wrap="wrap" paddingTop={2}>
+        <Flex direction="column" alignItems="flex-start" gap={2} paddingTop={2}>
           {CTT_POINT_TYPES.map((type) => (
             <Checkbox
               key={type}

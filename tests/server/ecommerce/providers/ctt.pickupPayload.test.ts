@@ -5,7 +5,6 @@ import {
   cttPickupPhone,
   buildNewOfferPickUp,
   CTT_PICKUP_PERIODS,
-  pickupPeriodCode,
   readNewOfferPickUp,
   type CttPickupInput,
 } from '../../../../server/src/services/modules/ecommerce/providers/carriers/ctt/pickupPayload';
@@ -30,7 +29,7 @@ const auth: CttAuth = {
 const input = (over: Partial<CttPickupInput> = {}): CttPickupInput => ({
   reference: 'LB-PCK-7',
   date: '2026-12-21',
-  period: '10-13',
+  period: 'ALL_DAY',
   contactName: 'Rita Expedição',
   phone: '210 000 000',
   email: 'loja@example.com',
@@ -67,7 +66,6 @@ describe('buildNewOfferPickUp (contextualised pickup, Ruling 12)', () => {
       'ClientData',
       'ClientRef',
       'Date',
-      'PickUpPeriod',
       'PickupAddress',
       'ShipmentList',
       'TotalObjects',
@@ -76,7 +74,7 @@ describe('buildNewOfferPickUp (contextualised pickup, Ruling 12)', () => {
     ]);
   });
 
-  it('fills the values: sizes, client data, reference, date, period, address and objects', () => {
+  it('fills the values: sizes, client data, reference, date, address and objects (no period)', () => {
     const data = pickUpData(sent(buildNewOfferPickUp(input(), auth)));
     expect(text(data, 'BiggerObjectHeight')).toBe('30');
     expect(text(data, 'BiggerObjectLenght')).toBe('40');
@@ -85,7 +83,7 @@ describe('buildNewOfferPickUp (contextualised pickup, Ruling 12)', () => {
     expect(child(data, 'HeavierObjectWeight')).toBeUndefined();
     expect(text(data, 'ClientRef')).toBe('LB-PCK-7');
     expect(text(data, 'Date')).toBe('2026-12-21');
-    expect(text(data, 'PickUpPeriod')).toBe('EMSE037.01.60');
+    expect(child(data, 'PickUpPeriod')).toBeUndefined();
     expect(text(data, 'TotalObjects')).toBe('0');
     expect(text(data, 'TotalWeight')).toBe('0');
     expect(text(data, 'TransportDocument')).toBe('0');
@@ -186,16 +184,8 @@ describe('buildNewOfferPickUp (contextualised pickup, Ruling 12)', () => {
     expect(xml).toContain('<ctt3:ShipmentList><arr:string>DA016349385PT</arr:string>');
   });
 
-  it('maps every period; the whole day sends no PickUpPeriod', () => {
-    expect(CTT_PICKUP_PERIODS).toEqual(['ALL_DAY', '08-10', '10-13', '13-16', '16-19', '19-22']);
-    expect(CTT_PICKUP_PERIODS.map(pickupPeriodCode)).toEqual([
-      null,
-      'EMSE036.01.60',
-      'EMSE037.01.60',
-      'EMSE038.01.60',
-      'EMSE039.01.60',
-      'EMSE040.01.60',
-    ]);
+  it('has only the whole day (09:00–19:00): no PickUpPeriod is sent (time windows are a paid CTT service)', () => {
+    expect(CTT_PICKUP_PERIODS).toEqual(['ALL_DAY']);
     const data = pickUpData(sent(buildNewOfferPickUp(input({ period: 'ALL_DAY' }), auth)));
     expect(child(data, 'PickUpPeriod')).toBeUndefined();
   });

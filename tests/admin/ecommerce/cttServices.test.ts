@@ -11,7 +11,6 @@ import FetchCttServices from '../../../admin/src/ecommerce/usecases/settings/fet
 import SaveCttServices from '../../../admin/src/ecommerce/usecases/settings/saveCttServices';
 import SyncCttPoints from '../../../admin/src/ecommerce/usecases/settings/syncCttPoints';
 import FetchCttPointsStatus from '../../../admin/src/ecommerce/usecases/settings/fetchCttPointsStatus';
-import GenerateCttValidation from '../../../admin/src/ecommerce/usecases/settings/generateCttValidation';
 import {
   CTT_POINT_TYPES,
   CTT_SERVICE_IDS,
@@ -24,11 +23,8 @@ import {
   cttServiceToDraft,
   cttServicesErrorMap,
   cttSettingsError,
-  cttValidationFilename,
   draftToCttService,
   formatCttPointTypes,
-  isCttSandboxUrl,
-  isCttValidationRunning,
   parseCttPointTypes,
   validateCttConfigForm,
   cttFieldErrorId,
@@ -231,42 +227,6 @@ describe('ctt point types (configure form)', () => {
   });
 });
 
-describe('ctt sandbox URL (validation examples)', () => {
-  it.each([
-    ['https://cttexpressows.qa.ctt.pt/CTTEWSPoolHTTPS/', true],
-    ['https://other.qa.ctt.pt', true],
-    ['https://cttexpressows.ctt.pt/CTTEWSPoolHTTPS/', false],
-    ['https://qa.ctt.pt.evil.com/', false],
-    ['http://cttexpressows.qa.ctt.pt/CTTEWSPoolHTTPS/', false],
-    ['https://cttexpressows.qa.ctt.pt@evil.com/', false],
-    ['https://user:pass@cttexpressows.qa.ctt.pt/', false],
-    ['https://cttexpressows.qa.ctt.pt./', false],
-    ['not a url', false],
-    ['', false],
-    [undefined, false],
-  ])('%s → %s', (url, expected) => {
-    expect(isCttSandboxUrl(url)).toBe(expected);
-  });
-
-  it('recognises the 409 { alreadyRunning } answer of the validation run', () => {
-    const running = { response: { data: { error: { status: 409, details: { code: 'CTT_VALIDATION_RUNNING', alreadyRunning: true } } } } };
-    expect(isCttValidationRunning(running)).toBe(true);
-    expect(isCttValidationRunning({ response: { data: { error: { details: { code: 'CTT_SANDBOX_ONLY' } } } } })).toBe(false);
-    expect(isCttValidationRunning(new Error('x'))).toBe(false);
-    expect(isCttValidationRunning(undefined)).toBe(false);
-  });
-
-  it('names the zip with the date', () => {
-    expect(cttValidationFilename(new Date('2026-12-18T10:00:00Z'))).toBe('comprovantes-ctt-2026-12-18.zip');
-  });
-
-  it('names the zip with the Lisbon date, not the UTC one', () => {
-    // 00:30 WEST on 2 July is still 1 July in UTC.
-    expect(cttValidationFilename(new Date('2026-07-01T23:30:00Z'))).toBe('comprovantes-ctt-2026-07-02.zip');
-    expect(cttValidationFilename(new Date('2026-12-31T23:30:00Z'))).toBe('comprovantes-ctt-2026-12-31.zip');
-  });
-});
-
 describe('ctt points copy status and sync', () => {
   it('status: never synchronised, or count and date', () => {
     expect(cttPointsStatusMessage({ count: 0, syncedAt: null })).toEqual({
@@ -303,9 +263,6 @@ describe('ctt points copy status and sync', () => {
       id: 'ecommerce.settings.ctt.errors.CARRIER_NOT_CONFIGURED',
       detail: null,
     });
-    expect(cttSettingsError(err({ code: 'CTT_SANDBOX_ONLY' }), 'fb').id).toBe(
-      'ecommerce.settings.ctt.errors.CTT_SANDBOX_ONLY'
-    );
     expect(cttSettingsError(err({ code: 'CTT_REQUEST_FAILED', details: ['A', 'B'] }), 'fb')).toEqual({
       id: 'ecommerce.settings.ctt.errors.CTT_REQUEST_FAILED',
       detail: 'A; B',
@@ -341,25 +298,6 @@ describe('ctt settings gateway and usecases', () => {
     expect(http.get).toHaveBeenCalledWith(`${base}/pickup-points/status`);
     expect(await new SyncCttPoints().execute()).toEqual({ alreadyRunning: true });
     expect(http.post).toHaveBeenCalledWith(`${base}/pickup-points/sync`, {});
-  });
-
-  it('downloads the validation examples as a blob, with the token in the header', async () => {
-    const blob = new Blob(['PK']);
-    fetchClient.post.mockResolvedValue({ status: 200, data: blob });
-    expect(await new GenerateCttValidation().execute()).toBe(blob);
-    const [url, body, options] = fetchClient.post.mock.calls[0];
-    expect(url).toBe(`${base}/validation-examples`);
-    expect(body).toEqual({});
-    expect(options.responseType).toBe('blob');
-    expect(options.validateStatus(401)).toBe(false);
-    expect(options.validateStatus(400)).toBe(true);
-  });
-
-  it('a refused generation carries the API error (CTT_SANDBOX_ONLY)', async () => {
-    const body = JSON.stringify({ error: { details: { code: 'CTT_SANDBOX_ONLY' } } });
-    fetchClient.post.mockResolvedValue({ status: 400, data: new Blob([body]) });
-    const err = await new GenerateCttValidation().execute().catch((e) => e);
-    expect(cttSettingsError(err, 'fb').id).toBe('ecommerce.settings.ctt.errors.CTT_SANDBOX_ONLY');
   });
 });
 
@@ -400,7 +338,7 @@ describe('ctt expresso translations', () => {
     'nonDeliveryCase.options.GiveBack',
     'nonDeliveryCase.options.ToAbandon',
   ];
-  const codes = ['CTT_POINTS_SYNC_FAILED', 'CARRIER_NOT_CONFIGURED', 'CTT_SANDBOX_ONLY', 'CTT_REQUEST_FAILED'];
+  const codes = ['CTT_POINTS_SYNC_FAILED', 'CARRIER_NOT_CONFIGURED', 'CTT_REQUEST_FAILED'];
   it.each([
     ...fields.map((f) => `${P}.providers.ctt-expresso.fields.${f}`),
     ...options.map((o) => `${P}.providers.ctt-expresso.fields.${o}`),
@@ -417,8 +355,6 @@ describe('ctt expresso translations', () => {
     `${P}.ctt.points.synced`,
     `${P}.ctt.points.alreadyRunning`,
     `${P}.ctt.points.sync`,
-    `${P}.ctt.validation.generate`,
-    `${P}.ctt.validation.sandboxOnly`,
     `${P}.ctt.testNote`,
   ])('%s is translated in en and pt', (key) => {
     expect(en[key]).toEqual(expect.any(String));
@@ -436,6 +372,5 @@ describe('ctt expresso translations', () => {
     expect(pt[`${P}.cttServices.services.PARA_AMANHA`]).toBe('Para Amanhã');
     expect(pt[`${P}.cttServices.services.EM_2_DIAS_PONTO`]).toBe('Em 2 Dias – Ponto CTT');
     expect(pt[`${P}.ctt.points.sync`]).toBe('Atualizar pontos');
-    expect(pt[`${P}.ctt.validation.generate`]).toBe('Gerar exemplos para validação');
   });
 });

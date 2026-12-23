@@ -169,7 +169,9 @@ export function validatePickupRequest(input: CttPickupRequest, today: string = l
   const date = clean(input?.date);
   if (!isRealDay(date)) errors.push({ path: 'date', code: 'invalid' });
   else if (date < today) errors.push({ path: 'date', code: 'past' });
-  if (!isCttPickupPeriod(input?.period)) errors.push({ path: 'period', code: 'invalid' });
+  // Optional: the whole day (09:00–19:00) is the only period (time windows are a paid CTT service).
+  const period = input?.period ?? 'ALL_DAY';
+  if (!isCttPickupPeriod(period)) errors.push({ path: 'period', code: 'invalid' });
   const contactName = clean(input?.contactName);
   if (!contactName) errors.push({ path: 'contactName', code: 'required' });
   const phone = clean(input?.phone);
@@ -188,7 +190,7 @@ export function validatePickupRequest(input: CttPickupRequest, today: string = l
   const lengthCm = size('lengthCm', MAX_CM);
   const widthCm = size('widthCm', MAX_CM);
   if (errors.length) throw new EcommerceValidationError('Invalid pickup', errors);
-  return { date, period: input.period, contactName, phone, email, heightCm, lengthCm, widthCm };
+  return { date, period: period as CttPickupPeriod, contactName, phone, email, heightCm, lengthCm, widthCm };
 }
 
 type Settings = { getRuntime(id: string): Promise<(ProviderRuntime & { active: boolean }) | null> };

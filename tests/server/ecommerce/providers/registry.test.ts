@@ -40,8 +40,8 @@ describe('provider registry', () => {
       'baseUrl:string:*', 'authenticationId:secret:*', 'userId:secret:*', 'clientId:string:*', 'contractId:string:*',
       'distributionChannel:number:', 'senderName:string:*', 'senderContact:string:*', 'senderAddress:string:*',
       'senderPostalCode:string:*', 'senderCity:string:*', 'senderPhone:string:*', 'senderEmail:string:*',
-      'senderMobile:string:', 'atCode:string:', 'pointTypes:string:', 'exportType:select:', 'upuCode:select:',
-      'nonDeliveryCase:select:',
+      'senderMobile:string:', 'atCode:string:', 'exportType:select:', 'upuCode:select:',
+      'nonDeliveryCase:select:', 'pointTypes:string:',
     ]);
     expect(f('resend')).toEqual(['apiKey:secret:*', 'fromEmail:string:*', 'fromName:string:']);
     expect(getProviderDefinition('moloni')!.fields.find((x) => x.key === 'shippingReference')!.default).toBe('PORTES');

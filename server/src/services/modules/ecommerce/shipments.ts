@@ -1067,7 +1067,7 @@ const EcommerceShipmentService = ({ strapi }: { strapi: Core.Strapi }) => {
       kind: 'CARRIER',
       original: false,
       ...(isCttPointService(serviceId) ? { requiresPickupPoint: true as const } : {}),
-      parcels: true,
+      // No parcels: one parcel per CTT shipment (CTT creates objects volume by volume).
     });
 
     /** Store pickup: the stores of the order's destination, its own store first when no longer there. */
@@ -1340,10 +1340,16 @@ const EcommerceShipmentService = ({ strapi }: { strapi: Core.Strapi }) => {
             : null;
         if ((isDpdPickup(target!.providerId, target!.serviceId) || toCttPoint) && !point)
           throw invalid('method.serviceId', 'PICKUP_POINT_REQUIRED');
+        // CTT: one parcel per shipment (production creates objects volume by volume).
+        const metadata = {
+          ...common.metadata,
+          ...(target!.providerId === CTT_EXPRESSO_ID ? { parcels: 1 } : {}),
+          ...(point ? { pickupPoint: point } : {}),
+        };
         return strapi.db.query(u.shipment).create({
           data: {
             ...common,
-            ...(point ? { metadata: { ...common.metadata, pickupPoint: point } } : {}),
+            metadata,
             providerId: target!.providerId,
             serviceId: target!.serviceId,
             carrierName: target!.carrierName,

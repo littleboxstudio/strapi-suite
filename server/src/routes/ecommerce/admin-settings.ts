@@ -56,7 +56,6 @@ export default [
   route('PUT', '/carriers/ctt-expresso/services', 'saveCttServices', manage),
   route('POST', '/carriers/ctt-expresso/pickup-points/sync', 'syncCttPickupPoints', manage),
   route('GET', '/carriers/ctt-expresso/pickup-points/status', 'cttPickupPointsStatus', read),
-  route('POST', '/carriers/ctt-expresso/validation-examples', 'cttValidationExamples', manage),
   route('GET', '/carriers/store-pickup/config', 'getStorePickup', read),
   route('PUT', '/carriers/store-pickup/config', 'saveStorePickup', manage),
   route('GET', '/cron-runs', 'listCronRuns', read),

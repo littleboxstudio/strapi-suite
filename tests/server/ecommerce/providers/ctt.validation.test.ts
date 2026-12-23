@@ -300,7 +300,7 @@ describe('ctt validation examples: a full run against a fake CTT', () => {
     const note08 = readme.split('\r\n')[line08 + 1];
     expect(note08).toMatch(/^ {4}UPUCode Documents/);
     expect(note08).toContain('exemplo extra-UE da CTT');
-    expect(note08).toContain('confirmar com a CTT');
+    expect(note08).toContain('contrato EDI da CTT');
     expect(zip.get('01-em-2-dias-morada/response.xml')).toContain('<a:Echo AuthenticationID="********"/>');
     expect(zip.get('01-em-2-dias-morada/response.xml')).toContain('<a:Note>******** ********</a:Note>');
     expectNoSecret(out.zip);
@@ -426,101 +426,5 @@ describe('ctt validation examples: one run at a time', () => {
   it('the lock is released after a failure', async () => {
     await expect(cttValidationExclusive(async () => Promise.reject(new Error('x')))).rejects.toThrow('x');
     expect(await cttValidationExclusive(async () => 1)).toBe(1);
-  });
-});
-
-describe('ctt validation examples: route and controller', () => {
-  const route = () =>
-    (settingsRoutes as any[]).find((r) => r.path === '/admin/ecommerce/settings/carriers/ctt-expresso/validation-examples');
-
-  it('POST …/ctt-expresso/validation-examples needs the settings manage permission', () => {
-    expect(route()).toMatchObject({ method: 'POST', handler: 'EcommerceSettingsController.cttValidationExamples' });
-    expect(route().config.policies[1].config.actions).toEqual([ECOMMERCE_PERMISSIONS.settingsManage]);
-  });
-
-  const strapiWith = (rt: any, search: any = vi.fn().mockResolvedValue([{ ...POINT, type: 'STORE' }])) => {
-    const query = vi.fn(() => {
-      throw new Error('the generator must not touch the database');
-    });
-    return {
-      strapi: {
-        plugin: () => ({
-          service: (n: string) =>
-            n === 'EcommerceSettingsService'
-              ? { getRuntime: vi.fn().mockResolvedValue(rt) }
-              : n === 'EcommerceCttPickupPointService'
-                ? { search }
-                : undefined,
-        }),
-        db: { query, transaction: query },
-        entityService: new Proxy({}, { get: () => query }),
-        documents: query,
-        log: { info: vi.fn(), warn: vi.fn(), error: vi.fn() },
-      } as any,
-      query,
-      search,
-    };
-  };
-
-  it('answers application/zip with a Content-Disposition filename; no order, shipment or module row is written', async () => {
-    stubCtt();
-    const { strapi, query, search } = strapiWith({ ...runtime(), active: false });
-    const controller = createSettings({ strapi });
-    const set = vi.fn();
-    const ctx: any = { request: { body: {} }, state: { user: { id: 1 } }, set };
-    await controller.cttValidationExamples(ctx);
-    expect(ctx.type).toBe('application/zip');
-    expect(set).toHaveBeenCalledWith('Content-Disposition', expect.stringMatching(/^attachment; filename="comprovantes-ctt-\d{4}-\d{2}-\d{2}\.zip"$/));
-    expect(Buffer.isBuffer(ctx.body)).toBe(true);
-    expect(ctx.body.subarray(0, 4).toString('binary')).toBe('PK\x03\x04');
-    expect(search).toHaveBeenCalledWith({ postalCode: '1000-001' });
-    expect(query).not.toHaveBeenCalled();
-  });
-
-  it('the controller answers 409 { alreadyRunning } while a run is in progress, without calling CTT', async () => {
-    const fn = stubCtt();
-    const { strapi } = strapiWith({ ...runtime(), active: true });
-    const controller = createSettings({ strapi });
-    let release!: () => void;
-    const held = cttValidationExclusive(() => new Promise<void>((r) => (release = r)));
-    const ctx: any = { request: { body: {} }, state: { user: { id: 1 } }, set: vi.fn() };
-    await controller.cttValidationExamples(ctx);
-    release();
-    await held;
-    expect(ctx.status).toBe(409);
-    expect(ctx.body.error.details).toEqual({ code: 'CTT_VALIDATION_RUNNING', alreadyRunning: true });
-    expect(fn).not.toHaveBeenCalled();
-  });
-
-  it('the local point is the first result that is not a Phone House', async () => {
-    stubCtt();
-    const phoneHouse = { id: '200001', name: 'Phone House', address: 'Rua X 1', postalCode: '1000-003', city: 'Lisboa', type: undefined };
-    const search = vi.fn().mockResolvedValue([phoneHouse, { ...POINT, id: '200002', type: 'STORE' }, { ...POINT, type: 'STORE' }]);
-    const { strapi } = strapiWith({ ...runtime(), active: true }, search);
-    const controller = createSettings({ strapi });
-    const ctx: any = { request: { body: {} }, state: { user: { id: 1 } }, set: vi.fn() };
-    await controller.cttValidationExamples(ctx);
-    const zip = files(ctx.body);
-    expect(zip.get('02-em-2-dias-ponto/request.xml')).toContain('<ctt2:Code>800000</ctt2:Code>');
-    expect(zip.has('00-obter-ponto/request.xml')).toBe(false);
-  });
-
-  it('maps CTT_SANDBOX_ONLY to 400 with its code', async () => {
-    const fn = stubCtt();
-    const { strapi } = strapiWith({ ...runtime({ baseUrl: 'https://cttexpressows.ctt.pt/CTTEWSPoolHTTPS/' }), active: true });
-    const controller = createSettings({ strapi });
-    const badRequest = vi.fn();
-    const ctx: any = { request: { body: {} }, state: { user: { id: 1 } }, set: vi.fn(), badRequest };
-    await controller.cttValidationExamples(ctx);
-    expect(badRequest).toHaveBeenCalledWith(expect.any(String), { code: 'CTT_SANDBOX_ONLY' });
-    expect(fn).not.toHaveBeenCalled();
-  });
-
-  it('without the integration → CARRIER_NOT_CONFIGURED', async () => {
-    const { strapi } = strapiWith(null);
-    const controller = createSettings({ strapi });
-    const badRequest = vi.fn();
-    await controller.cttValidationExamples({ request: { body: {} }, state: {}, set: vi.fn(), badRequest } as any);
-    expect(badRequest).toHaveBeenCalledWith(expect.any(String), { code: 'CARRIER_NOT_CONFIGURED' });
   });
 });

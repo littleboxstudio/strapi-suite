@@ -9,23 +9,15 @@ import { child, children, text, type XmlNode } from './xml';
  * no I/O, no logging. Every data-contract type goes through `fields()` (XSD order).
  */
 
-export const CTT_PICKUP_PERIODS = ['ALL_DAY', '08-10', '10-13', '13-16', '16-19', '19-22'] as const;
+/**
+ * The pickup period: always the whole working day. CTT collects between 09:00 and 19:00; a time
+ * window is a paid service (CTT, 2026-12-21), so `PickUpPeriod` is never sent.
+ */
+export const CTT_PICKUP_PERIODS = ['ALL_DAY'] as const;
 export type CttPickupPeriod = (typeof CTT_PICKUP_PERIODS)[number];
-
-const PERIOD_CODES: Record<Exclude<CttPickupPeriod, 'ALL_DAY'>, string> = {
-  '08-10': 'EMSE036.01.60',
-  '10-13': 'EMSE037.01.60',
-  '13-16': 'EMSE038.01.60',
-  '16-19': 'EMSE039.01.60',
-  '19-22': 'EMSE040.01.60',
-};
 
 export const isCttPickupPeriod = (v: unknown): v is CttPickupPeriod =>
   (CTT_PICKUP_PERIODS as readonly unknown[]).includes(v);
-
-/** CTT's `PickUpPeriod` code; null for the whole day (the element is left out). */
-export const pickupPeriodCode = (period: CttPickupPeriod): string | null =>
-  period === 'ALL_DAY' ? null : PERIOD_CODES[period];
 
 export type CttPickupInput = {
   /** `ClientRef`. */
@@ -121,7 +113,6 @@ export function buildNewOfferPickUp(input: CttPickupInput, auth: CttAuth): XmlEl
     el(`${P}ClientRef`, cut(input.reference, 50)),
     el(`${P}Date`, input.date),
     // No HeavierObjectWeight: CTT answers "must be null or 0" and its sample has none.
-    el(`${P}PickUpPeriod`, pickupPeriodCode(input.period)),
     pickupAddress,
     el(
       `${P}ShipmentList`,

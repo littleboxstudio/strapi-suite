@@ -206,7 +206,7 @@ describe('shipMethods', () => {
       // No Portuguese name: the default locale.
       { providerId: 'manual', serviceId: '2', name: 'Courier', kind: 'MANUAL', original: true },
       { providerId: 'dpd-portugal', serviceId: 'EXPRESS', name: 'DPD Casa', kind: 'CARRIER', original: false, parcels: true },
-      { providerId: 'ctt-expresso', serviceId: 'EM_2_DIAS', name: 'Em 2 Dias', kind: 'CARRIER', original: false, parcels: true },
+      { providerId: 'ctt-expresso', serviceId: 'EM_2_DIAS', name: 'Em 2 Dias', kind: 'CARRIER', original: false },
     ]);
   });
 
@@ -282,8 +282,8 @@ describe('shipMethods', () => {
     state.active = ['ctt-expresso'];
     const { methods } = await ships.shipMethods(id, 'en');
     expect(methods).toEqual([
-      { providerId: 'ctt-expresso', serviceId: 'EMS_ECONOMY', name: 'CTT 24h', kind: 'CARRIER', original: true, parcels: true },
-      { providerId: 'ctt-expresso', serviceId: 'EM_2_DIAS', name: 'In 2 Days', kind: 'CARRIER', original: false, parcels: true },
+      { providerId: 'ctt-expresso', serviceId: 'EMS_ECONOMY', name: 'CTT 24h', kind: 'CARRIER', original: true },
+      { providerId: 'ctt-expresso', serviceId: 'EM_2_DIAS', name: 'In 2 Days', kind: 'CARRIER', original: false },
     ]);
   });
 

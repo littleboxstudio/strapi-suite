@@ -192,10 +192,18 @@ tem operação de teste). O admin di-lo junto do botão.
   `yyyy-MM-ddTHH:mm:ss`). Pesos alfandegários em kg com 3 casas (`0.100`), confirmado.
 - **Ponto em aberto:** Canárias, Ceuta e Melilla (ES, CP 35/38/51/52) estão fora do território
   aduaneiro da UE; hoje tratados como intra-UE — a confirmar com a CTT.
-- **Ponto em aberto (sandbox CTT, 2026-12-18):** EMS Internacional para os EUA só aceita
-  `UPUCode` `Documents` (EW0224); o envio de mercadorias aguarda resposta da CTT. Em produção o
-  código continua o configurado (por omissão `Goods`), pelo que esses envios são recusados com a
-  mensagem da CTT.
+- **EUA (resposta da CTT, 2026-12-21):** os envios para os EUA exigem um contrato específico (EDI)
+  com o gestor comercial da CTT; sem ele a API recusa mercadoria (`UPUCode` só `Documents`,
+  EW0224). **[Decisão do utilizador]** O módulo trata os EUA como destino possível, sem bloqueio:
+  o cliente altera o contrato e a CTT dá as permissões na API. Até lá, esses envios são recusados
+  com a mensagem da CTT. O `UPUCode` continua o configurado (por omissão `Goods`).
+- **Dados alfandegários (resposta da CTT, 2026-12-21):** aceites tal como no exemplo validado
+  (número e data da encomenda, pesos em kg com 3 casas). A CTT não indicou limite para
+  `ComercialInvoice`; mantém-se o corte a 30.
+- **Correção (resposta da CTT, 2026-12-21):** em produção cada objeto é um volume (vários volumes
+  num envio é um serviço pago que o contrato não tem). Um envio CTT tem sempre **1 volume**
+  (`Quantity` = 1) e o admin não pede o número de volumes; uma encomenda com vários volumes faz
+  um envio por volume.
 - Guarda-se o 1.º número de objeto (ex.: `DA016349385PT`) como código de seguimento,
   `externalId` = 1.º objeto e, em `metadata`, o último objeto e o produto (para o fecho). Link
   de seguimento: `https://appserver.ctt.pt/CustomerArea/PublicArea_Detail?ObjectCodeInput=<código>`
@@ -230,6 +238,7 @@ automaticamente e fica para resolver à mão, como no DPD.
   envios nacionais e internacionais.
 - **Correção (sandbox CTT, 2026-12-18):** na recolha contextualizada não se faz `CloseShipment`: o
   `NewOfferPickUp` fecha ele próprio os objetos pedidos e recusa um objeto já fechado (EW0086).
+  Confirmado pela CTT (2026-12-21) como o procedimento correto em produção.
 - Recomendado: criar ao longo do dia e fechar uma vez. Não usar `CompleteShipment` (um certificado
   por envio).
 
@@ -249,6 +258,9 @@ data) com seleção e duas ações:
   **Correção (sandbox CTT, 2026-12-18):** guardam-se **todos os certificados distintos** (um por produto),
   descartando os duplicados; cada um descarrega-se à parte e o primeiro abre logo. Um certificado
   que não se consiga guardar é indicado ao admin (descarrega-o no portal da CTT).
+  **Resposta da CTT (2026-12-21):** o duplicado existe para haver duas cópias assinadas — uma fica
+  com o remetente, assinada pelo estafeta, a outra segue com o estafeta, assinada por quem entrega
+  a carga. As cópias são idênticas: guarda-se uma e o admin indica que se imprime em duplicado.
 - **Agendar recolha:** pede data, período (08–10, 10–13, 13–16, 16–19, 19–22 ou todo o dia),
   contacto e telefone (pré-preenchidos com o remetente), e as medidas do maior volume e o peso do
   mais pesado (pré-preenchidos a partir das variantes; o utilizador corrige). Chama
@@ -258,6 +270,11 @@ data) com seleção e duas ações:
   **Correção (sandbox CTT, 2026-12-18):** o peso do volume mais pesado **não é enviado nem pedido** (a CTT
   responde "HeavierObjectWeight must be null or 0"; o exemplo da CTT não o tem). Os telefones vão em
   9 dígitos nacionais (fixo em `Phone`, telemóvel em `MobilePhone`).
+  **Correção (resposta da CTT, 2026-12-21):** a janela horária é um serviço pago; a recolha normal
+  é das 09h às 19h. O admin **não pede o período** e o `PickUpPeriod` **não é enviado**; a recolha
+  guarda-se com o período `ALL_DAY` ("Todo o dia (09:00–19:00)"). Vários volumes por envio não
+  existem em produção, pelo que a recusa `CTT_MULTI_PARCEL_PICKUP` só se aplica a envios antigos
+  ou do sandbox.
 - Lista das entregas anteriores com certificados para descarregar.
 - **[Escolha técnica]** Uma recolha só inclui envios por fechar. Recolhas sem envios
   (descontextualizadas), a anulação de recolhas e a consulta do seu estado ficam fora; anula-se no
@@ -339,6 +356,10 @@ fecho, recolha e T&T.
   devolve um `.zip` com o pedido e a resposta de cada fluxo (`AuthenticationID` e `UserID`
   mascarados). Só funciona com o URL do sandbox (`*.qa.ctt.pt`), porque cria envios reais. Nada vem
   de variáveis de ambiente nem de ficheiros.
+  **Correção (utilizador, 2026-12-23):** a validação é só de desenvolvimento e saiu da interface:
+  sem botão no backoffice nem rota na API. Fica o gerador (`providers/carriers/ctt/validationExamples.ts`,
+  com os seus testes), para correr por script no desenvolvimento contra o sandbox, se a CTT
+  voltar a pedir provas (por exemplo para um produto novo).
 - **[Decisão]** As provas enviadas à CTT ficam **fora do plugin e do repositório**, em
   `~/Downloads/comprovantes-ctt/`, uma pasta por fluxo (o conteúdo do `.zip` gerado).
 - Fluxos: Em 2 Dias e Para Amanhã (morada e ponto), EMS Economy e EMS Internacional (intra e

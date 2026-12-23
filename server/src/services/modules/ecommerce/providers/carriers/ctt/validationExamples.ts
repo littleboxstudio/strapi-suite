@@ -213,7 +213,7 @@ const CREATES: CreateFlow[] = [
     // The sandbox refuses any other UPU code here (EW0224), and CTT's own extra-EU sample of EMS
     // Internacional uses Documents. Production keeps the configured code.
     upuCode: 'Documents',
-    note: 'UPUCode Documents, como no exemplo extra-UE da CTT para o EMS Internacional (a CTT recusa outro código para este destino, EW0224); o envio de mercadorias para os EUA está por confirmar com a CTT.',
+    note: 'UPUCode Documents, como no exemplo extra-UE da CTT para o EMS Internacional (a CTT recusa outro código para este destino, EW0224); o envio de mercadorias para os EUA exige o contrato EDI da CTT.',
   },
   { folder: '09-envio-para-recolha', serviceId: 'EM_2_DIAS', to: 'PT', title: 'Em 2 Dias, envio adicional para a recolha' },
 ];

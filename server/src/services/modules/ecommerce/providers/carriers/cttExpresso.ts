@@ -142,7 +142,9 @@ export function cttShipmentInput(req: CarrierShipmentRequest, rt: ProviderRuntim
     productCode: services[serviceId].productCode,
     reference: req.ourReference,
     weightGrams: req.weightGrams ?? orderWeightGrams(req.items),
-    parcels: req.parcels ?? 1,
+    // One parcel per CTT shipment: production creates objects volume by volume (CTT, 2026-12-21;
+    // several per shipment is a paid service).
+    parcels: 1,
     sender: cttSender(rt),
     receiver: to,
     ...(isCttPointService(serviceId) && p

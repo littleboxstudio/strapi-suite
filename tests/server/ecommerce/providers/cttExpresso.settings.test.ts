@@ -53,10 +53,10 @@ describe('CTT Expresso definition (Ruling 3)', () => {
       'senderEmail:string:*',
       'senderMobile:string:',
       'atCode:string:',
-      'pointTypes:string:',
       'exportType:select:',
       'upuCode:select:',
       'nonDeliveryCase:select:',
+      'pointTypes:string:',
     ]);
     const f = (k: string) => def.fields.find((x) => x.key === k)!;
     expect(f('baseUrl').default).toBe('https://cttexpressows.qa.ctt.pt/CTTEWSPoolHTTPS/');

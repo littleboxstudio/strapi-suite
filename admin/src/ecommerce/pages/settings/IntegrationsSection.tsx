@@ -231,10 +231,6 @@ const IntegrationsSection = ({ category, readOnly, markets }: Props) => {
               readOnly={readOnly}
               markets={markets ?? NO_MARKETS}
               integrationActive={integration.active}
-              baseUrl={
-                integration.config.baseUrl ??
-                integration.fields.find((f) => f.key === 'baseUrl')?.default
-              }
               onIntegrationActiveChange={(active) =>
                 setIntegrations(
                   (list) =>

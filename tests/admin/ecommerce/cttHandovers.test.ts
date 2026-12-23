@@ -14,7 +14,6 @@ import ConfirmCttHandover from '../../../admin/src/ecommerce/usecases/ctt/confir
 import ReleaseCttHandover from '../../../admin/src/ecommerce/usecases/ctt/releaseCttHandover';
 import FetchCttUnresolved from '../../../admin/src/ecommerce/usecases/ctt/fetchCttUnresolved';
 import {
-  CTT_PICKUP_PERIODS,
   certificateLinks,
   cttErrorDetail,
   cttErrorMessageId,
@@ -55,7 +54,7 @@ describe('CTT handover gateway', () => {
     expect(http.post).toHaveBeenCalledWith(`${base}/close`, { shipmentIds: [3, 4] });
     const form = {
       date: '2026-12-21',
-      period: '10-13' as const,
+      period: 'ALL_DAY' as const,
       contactName: 'Rita',
       phone: '220000000',
       email: '',
@@ -258,7 +257,7 @@ describe('pickup form', () => {
   it('turns the draft into the request, or lists the invalid fields', () => {
     const ok = pickupDraftToInput({
       date: '2026-12-21',
-      period: '16-19',
+      period: 'ALL_DAY',
       contactName: ' Rita ',
       phone: '220000000',
       email: '',
@@ -269,7 +268,7 @@ describe('pickup form', () => {
     expect(ok).toEqual({
       input: {
         date: '2026-12-21',
-        period: '16-19',
+        period: 'ALL_DAY',
         contactName: 'Rita',
         phone: '220000000',
         email: '',
@@ -293,10 +292,6 @@ describe('pickup form', () => {
     expect(bad.errors.sort()).toEqual(
       ['contactName', 'date', 'email', 'heightCm', 'lengthCm', 'phone', 'widthCm'].sort()
     );
-  });
-
-  it('offers the six periods, the whole day first', () => {
-    expect(CTT_PICKUP_PERIODS).toEqual(['ALL_DAY', '08-10', '10-13', '13-16', '16-19', '19-22']);
   });
 });
 
@@ -342,7 +337,9 @@ describe('translations', () => {
     }
     expect(Object.keys(pt).filter((k) => k.startsWith(`${P}ecommerce.ctt.`)).sort()).toEqual(keys.sort());
     expect(pt[`${P}ecommerce.menu.ctt`]).toBe('Expedição CTT');
-    for (const period of CTT_PICKUP_PERIODS) expect(pt[`${P}ecommerce.ctt.periods.${period}`], period).toBeTruthy();
+    // One pickup period: the whole day (time windows are a paid CTT service).
+    expect(pt[`${P}ecommerce.ctt.periods.ALL_DAY`]).toBe('Todo o dia (09:00–19:00)');
+    expect(Object.keys(en).filter((k) => k.startsWith(`${P}ecommerce.ctt.periods.`))).toEqual([`${P}ecommerce.ctt.periods.ALL_DAY`]);
     // CTT refuses the heaviest-parcel weight: the field is gone.
     expect(Object.keys(en).filter((k) => k.includes('heaviestGrams'))).toEqual([]);
     expect(Object.keys(pt).filter((k) => k.includes('heaviestGrams'))).toEqual([]);

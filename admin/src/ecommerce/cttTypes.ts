@@ -3,7 +3,8 @@
 /** The CTT Expresso module's provider id (the server's `CTT_EXPRESSO_ID`). */
 export const CTT_EXPRESSO_ID = 'ctt-expresso';
 
-export type CttPickupPeriod = 'ALL_DAY' | '08-10' | '10-13' | '13-16' | '16-19' | '19-22';
+/** Always the whole day: CTT collects between 09:00 and 19:00 (time windows are a paid service). */
+export type CttPickupPeriod = 'ALL_DAY';
 
 /** A CTT shipment waiting to be handed over (closed at a store or collected). */
 export type CttPendingShipment = {

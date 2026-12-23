@@ -194,38 +194,6 @@ export function cttFieldErrorId(field: string, code: string): string {
 const parseCttPointTypesStrict = (value: unknown): string[] =>
   typeof value === 'string' && value.trim() !== '' ? parseCttPointTypes(value) : [];
 
-/**
- * The validation generator only runs against the sandbox over TLS (`https://*.qa.ctt.pt`, no user
- * info, no trailing dot), as the server does.
- */
-export function isCttSandboxUrl(url: unknown): boolean {
-  if (!isSafeCttUrl(url)) return false;
-  try {
-    return new URL((url as string).trim()).hostname.toLowerCase().endsWith('.qa.ctt.pt');
-  } catch {
-    return false;
-  }
-}
-
-/** The server answered 409 `{ alreadyRunning: true }`: another validation run is in progress. */
-export function isCttValidationRunning(err: unknown): boolean {
-  return (err as any)?.response?.data?.error?.details?.alreadyRunning === true;
-}
-
-/**
- * The downloaded zip's name (its content goes to `~/Downloads/comprovantes-ctt/`), dated in Lisbon
- * as the server's `Content-Disposition`.
- */
-export function cttValidationFilename(now: Date = new Date()): string {
-  const day = new Intl.DateTimeFormat('en-CA', {
-    timeZone: 'Europe/Lisbon',
-    year: 'numeric',
-    month: '2-digit',
-    day: '2-digit',
-  }).format(now);
-  return `comprovantes-ctt-${day}.zip`;
-}
-
 /** The status line of the points copy; the component formats `syncedAt`. */
 export function cttPointsStatusMessage(
   status: CttPointsStatus
@@ -257,12 +225,11 @@ export function cttPointsSyncNotice(result: CttPointsSyncResult): {
 const CTT_SETTINGS_ERRORS = [
   'CTT_POINTS_SYNC_FAILED',
   'CARRIER_NOT_CONFIGURED',
-  'CTT_SANDBOX_ONLY',
   'CTT_REQUEST_FAILED',
 ];
 
 /**
- * A failed points sync or validation run: the message id (`fallback` for other errors) and CTT's
+ * A failed points sync: the message id (`fallback` for other errors) and CTT's
  * own messages (`details`, Ruling 4), joined, or null.
  */
 export function cttSettingsError(err: unknown, fallback: string): { id: string; detail: string | null } {

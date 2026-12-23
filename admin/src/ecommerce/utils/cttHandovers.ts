@@ -1,8 +1,5 @@
 import type { CttPendingShipment, CttPickupContact, CttPickupInput, CttPickupPeriod } from '../cttTypes';
 
-/** The pickup periods CTT offers (spec 7.3), the whole day first. */
-export const CTT_PICKUP_PERIODS: readonly CttPickupPeriod[] = ['ALL_DAY', '08-10', '10-13', '13-16', '16-19', '19-22'];
-
 /** The pickup form as typed (numbers as text). */
 export type CttPickupDraft = {
   date: string;
