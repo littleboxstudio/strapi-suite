@@ -61,6 +61,8 @@ export type CttHandover = {
   certificateAvailable: boolean;
   /** The stored certificates (document ids): one per product of the close or pickup. */
   certificateIds: number[];
+  /** The same certificates with the CTT services of each one's product; empty `serviceIds` when unknown. */
+  certificates?: { id: number; serviceIds: string[] }[];
   resolvedBy: string | null;
   resolvedAt: string | null;
 };

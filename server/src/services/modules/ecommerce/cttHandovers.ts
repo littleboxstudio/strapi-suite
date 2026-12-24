@@ -1,6 +1,6 @@
 import type { Core } from '@strapi/strapi';
 import { PLUGIN_ID, type LtbConfigs } from '../../../config';
-import { CTT_EXPRESSO_ID, CTT_SERVICE_DEFAULTS, isCttServiceId, readCttServices } from './domain/cttServices';
+import { CTT_EXPRESSO_ID, CTT_SERVICE_DEFAULTS, CTT_SERVICE_IDS, isCttServiceId, readCttServices } from './domain/cttServices';
 import { orderWeightGrams } from './domain/shippingRates';
 import { EcommerceCarrierError, EcommerceNotFoundError, EcommerceValidationError } from './errors';
 import type { CttDocumentInput } from './cttDocuments';
@@ -81,10 +81,17 @@ export type CttHandoverView = {
    * Download one with `certificate(handoverId, documentId)`; the content is never in the view.
    */
   certificateIds: number[];
+  /**
+   * The same certificates with the CTT services of each one's product (ids, in the services'
+   * order), empty when unknown (the admin then numbers them).
+   */
+  certificates: CttCertificateView[];
   /** Who confirmed an uncertain handover, and when. */
   resolvedBy: string | null;
   resolvedAt: string | null;
 };
+
+export type CttCertificateView = { id: number; serviceIds: string[] };
 
 /**
  * A close/pickup answer: the handover, the selected ids that were not pending (left out), and the
@@ -200,10 +207,34 @@ type Documents = {
 };
 type Orders = { lockOrder(orderId: number): Promise<void> };
 
-type Objects = { id: number; first: string; last: string; product: string }[];
+type Objects = { id: number; first: string; last: string; product: string; serviceId: string }[];
 type Reserved = { row: any; objects: Objects; skipped: number[] };
 
 const errorName = (err: unknown): string => (err instanceof Error ? err.name : typeof err);
+
+/**
+ * The CTT services of each certificate, by position. CTT issues one certificate per product, in the
+ * order of the products in the request (sandbox, 2026-12-24: a close of Para Amanhã + Em 2 Dias
+ * returned their certificates in that order). A close sends its objects grouped by product, so
+ * certificate n is the n-th product; a pickup lists them by shipment id, so only a single-product
+ * pickup is known. Any count mismatch → unknown (empty lists). No PDF is read.
+ */
+export function certificateServices(kind: CttHandoverKind, objects: Objects, count: number): string[][] {
+  const products: { product: string; services: Set<string> }[] = [];
+  for (const o of objects) {
+    let group = products.find((p) => p.product === o.product);
+    if (!group) products.push((group = { product: o.product, services: new Set() }));
+    if (o.serviceId) group.services.add(o.serviceId);
+  }
+  const known = products.length === count && (kind === 'STORE' || products.length === 1);
+  const order = (id: string) => {
+    const i = (CTT_SERVICE_IDS as readonly string[]).indexOf(id);
+    return i < 0 ? CTT_SERVICE_IDS.length : i;
+  };
+  return Array.from({ length: count }, (_, i) =>
+    known ? [...products[i].services].sort((a, b) => order(a) - order(b)) : []
+  );
+}
 
 const statusOf = (row: any): CttHandoverStatus =>
   row?.status === 'IN_PROGRESS' || row?.status === 'UNCERTAIN' ? row.status : 'DONE';
@@ -289,7 +320,7 @@ const EcommerceCttHandoverService = ({ strapi }: { strapi: Core.Strapi }) => {
         const first = clean(ctt.firstObject) || clean(r.externalId);
         const product =
           clean(ctt.productCode) || (isCttServiceId(r.serviceId) ? services[r.serviceId].productCode : '');
-        return { id: r.id as number, first, last: clean(ctt.lastObject) || first, product };
+        return { id: r.id as number, first, last: clean(ctt.lastObject) || first, product, serviceId: clean(r.serviceId) };
       })
       .sort((a, b) => (a.product < b.product ? -1 : a.product > b.product ? 1 : 0));
   };
@@ -351,7 +382,7 @@ const EcommerceCttHandoverService = ({ strapi }: { strapi: Core.Strapi }) => {
     }) as unknown as Promise<Reserved>;
   };
 
-  const toView = (row: any, certificates: number[]): CttHandoverView => ({
+  const toView = (row: any, certificates: CttCertificateView[]): CttHandoverView => ({
     id: row.id,
     kind: row.kind,
     status: statusOf(row),
@@ -365,7 +396,8 @@ const EcommerceCttHandoverService = ({ strapi }: { strapi: Core.Strapi }) => {
     actor: row.actor ?? null,
     createdAt: isoOrNull(row.createdAt),
     certificateAvailable: certificates.length > 0,
-    certificateIds: certificates,
+    certificateIds: certificates.map((c) => c.id),
+    certificates,
     resolvedBy: row.resolvedBy ?? null,
     resolvedAt: isoOrNull(row.resolvedAt),
   });
@@ -408,17 +440,18 @@ const EcommerceCttHandoverService = ({ strapi }: { strapi: Core.Strapi }) => {
 
     const { data, certificates } = done(answer);
     // One per product: each is its own document of the handover.
-    const stored: number[] = [];
+    const stored: CttCertificateView[] = [];
+    const servicesOf = certificateServices(row.kind, reserved.objects, certificates.length);
     for (const [i, certificate] of certificates.entries()) {
       try {
-        stored.push(
-          await documents().save({
-            kind: 'CERTIFICATE',
-            filename: certificateFilename(row.id, i, certificates.length),
-            base64: certificate.base64,
-            handoverId: row.id,
-          })
-        );
+        const id = await documents().save({
+          kind: 'CERTIFICATE',
+          filename: certificateFilename(row.id, i, certificates.length),
+          base64: certificate.base64,
+          handoverId: row.id,
+          services: servicesOf[i],
+        });
+        stored.push({ id, serviceIds: servicesOf[i] });
       } catch (e) {
         // The handover stands (CTT closed the shipments); only this certificate copy is missing.
         strapi.log?.error?.(`${LOG} ${row.id}: certificate ${i + 1} not stored (${errorName(e)})`);
@@ -453,18 +486,19 @@ const EcommerceCttHandoverService = ({ strapi }: { strapi: Core.Strapi }) => {
     return row;
   };
 
-  /** The certificate document ids of each handover, oldest first. */
-  const certificateIds = async (handoverIds: number[]): Promise<Map<number, number[]>> => {
-    const out = new Map<number, number[]>();
+  /** The certificates of each handover (document id and services), oldest first. */
+  const certificateIds = async (handoverIds: number[]): Promise<Map<number, CttCertificateView[]>> => {
+    const out = new Map<number, CttCertificateView[]>();
     if (!handoverIds.length) return out;
     const docs: any[] = await strapi.db.query(uids().cttDocument).findMany({
       where: { kind: 'CERTIFICATE', handover: { $in: handoverIds } },
-      select: ['id', 'handover'],
+      select: ['id', 'handover', 'services'],
       orderBy: { id: 'asc' },
     });
     for (const d of docs) {
       const h = Number(d.handover);
-      out.set(h, [...(out.get(h) ?? []), Number(d.id)]);
+      const serviceIds = Array.isArray(d.services) ? d.services.filter((x: unknown) => typeof x === 'string') : [];
+      out.set(h, [...(out.get(h) ?? []), { id: Number(d.id), serviceIds }]);
     }
     return out;
   };
@@ -702,7 +736,7 @@ const EcommerceCttHandoverService = ({ strapi }: { strapi: Core.Strapi }) => {
       // No CTT call: readable and resolvable with the integration off (the e-commerce module gate still applies).
       const id = Number(handoverId);
       if (!Number.isInteger(id) || id < 1) throw new EcommerceNotFoundError('Certificate not found');
-      const list = (await certificateIds([id])).get(id) ?? [];
+      const list = ((await certificateIds([id])).get(id) ?? []).map((c) => c.id);
       const index = documentId === undefined ? 0 : list.indexOf(Number(documentId));
       const docId = index >= 0 ? list[index] : undefined;
       const read = docId ? await documents().read(docId, { kind: 'CERTIFICATE', handoverId: id }) : null;

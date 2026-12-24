@@ -76,6 +76,7 @@ const CttHandoverPage = () => {
   const [pickup, setPickup] = useState<CttPickupDraft | null>(null);
   const [pickupErrors, setPickupErrors] = useState<CttPickupField[]>([]);
   const [pickupError, setPickupError] = useState<string | null>(null);
+  const [printing, setPrinting] = useState<CttHandover | null>(null);
   const historyRequest = useRef(0);
 
   const errorText = (err: unknown, fallback: string) => {
@@ -146,8 +147,9 @@ const CttHandoverPage = () => {
     return win;
   };
 
-  const openCertificate = async (handoverId: number, link: CttCertificateLink, opened?: Window | null) => {
-    const win = opened === undefined ? blankWindow() : opened;
+  /** Opens the certificate in a new tab to print it (the tab opens in the click itself). */
+  const openCertificate = async (handoverId: number, link: CttCertificateLink) => {
+    const win = blankWindow();
     try {
       const blob = await new FetchCttCertificate().execute(handoverId, link.documentId);
       const url = URL.createObjectURL(blob);
@@ -180,23 +182,18 @@ const CttHandoverPage = () => {
     toggleNotification({ type: message.type, message: t(message.id, message.values) });
   };
 
-  /** `win`: the certificate tab, opened in the confirm click (closed when there is nothing to show). */
-  const close = async (win: Window | null) => {
+  /**
+   * Closes the selected shipments at CTT. Nothing opens: the button loads meanwhile and the
+   * certificates (one per product) are printed from "Previous handovers", refreshed at the end.
+   */
+  const close = async () => {
     setConfirmClose(false);
-    if (busy || !chosen.length) {
-      win?.close();
-      return;
-    }
+    if (busy || !chosen.length) return;
     setBusy(true);
     try {
       const handover = await new CloseCttAtStore().execute(chosen.map((s) => s.id));
       afterHandover(handover, 'store');
-      // The first certificate opens at once; the others are in the history (one per product).
-      const first = certificateLinks(handover)[0];
-      if (first) void openCertificate(handover.id, first, win);
-      else win?.close();
     } catch (err) {
-      win?.close();
       toggleNotification({ type: 'danger', message: errorText(err, 'ecommerce.ctt.store.error') });
       loadPending();
       loadUnresolved();
@@ -484,7 +481,7 @@ const CttHandoverPage = () => {
               </Thead>
               <Tbody>
                 {history.map((h) => {
-                  const links = certificateLinks(h);
+                  const hasCertificates = certificateLinks(h).length > 0;
                   return (
                   <Tr key={h.id}>
                     <Td>
@@ -520,19 +517,10 @@ const CttHandoverPage = () => {
                     </Td>
                     <Td>
                       <Box style={{ textAlign: 'right' }}>
-                        {links.length ? (
-                          <Flex gap={1} justifyContent="flex-end" wrap="wrap">
-                            {links.map((link) => (
-                              <Button
-                                key={link.documentId ?? 'first'}
-                                variant="tertiary"
-                                size="S"
-                                onClick={() => openCertificate(h.id, link)}
-                              >
-                                {t(link.label.id, link.label.values)}
-                              </Button>
-                            ))}
-                          </Flex>
+                        {hasCertificates ? (
+                          <Button variant="tertiary" size="S" onClick={() => setPrinting(h)}>
+                            {t('ecommerce.ctt.certificate.print')}
+                          </Button>
                         ) : (
                           <Typography variant="pi" textColor="neutral600">
                             {t('ecommerce.ctt.certificate.none')}
@@ -557,7 +545,7 @@ const CttHandoverPage = () => {
         confirmLabel={t('ecommerce.ctt.store.confirm')}
         cancelLabel={t('ecommerce.ctt.cancel')}
         confirmVariant="default"
-        onConfirm={() => void close(blankWindow())}
+        onConfirm={() => void close()}
         onCancel={() => setConfirmClose(false)}
       />
 
@@ -571,6 +559,50 @@ const CttHandoverPage = () => {
         onConfirm={resolve}
         onCancel={() => setResolving(null)}
       />
+
+      {printing && (
+        <Modal.Root open onOpenChange={(next: boolean) => !next && setPrinting(null)}>
+          <Modal.Content>
+            <Modal.Header>
+              <Modal.Title>{t('ecommerce.ctt.certificate.modalTitle')}</Modal.Title>
+            </Modal.Header>
+            <Modal.Body>
+              <Flex direction="column" alignItems="stretch" gap={4}>
+                <Typography variant="omega" textColor="neutral600">
+                  {t('ecommerce.ctt.certificate.modalHint')}
+                </Typography>
+                <Table colCount={2} rowCount={certificateLinks(printing).length}>
+                  <Tbody>
+                    {certificateLinks(printing).map((link) => (
+                      <Tr key={link.documentId ?? 'first'}>
+                        <Td>
+                          <Typography textColor="neutral800">
+                            {link.serviceIds.length
+                              ? link.serviceIds.map((id) => t(`ecommerce.settings.cttServices.services.${id}`)).join(', ')
+                              : '—'}
+                          </Typography>
+                        </Td>
+                        <Td>
+                          <Flex justifyContent="flex-end">
+                            <Button variant="secondary" size="S" onClick={() => openCertificate(printing.id, link)}>
+                              {t(link.label.id, link.label.values)}
+                            </Button>
+                          </Flex>
+                        </Td>
+                      </Tr>
+                    ))}
+                  </Tbody>
+                </Table>
+              </Flex>
+            </Modal.Body>
+            <Modal.Footer>
+              <Button variant="tertiary" onClick={() => setPrinting(null)}>
+                {t('ecommerce.ctt.certificate.close')}
+              </Button>
+            </Modal.Footer>
+          </Modal.Content>
+        </Modal.Root>
+      )}
 
       {pickup && (
         <Modal.Root open onOpenChange={(next: boolean) => !next && !busy && setPickup(null)}>

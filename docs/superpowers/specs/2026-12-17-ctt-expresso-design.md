@@ -258,6 +258,15 @@ data) com seleção e duas ações:
   **Correção (sandbox CTT, 2026-12-18):** guardam-se **todos os certificados distintos** (um por produto),
   descartando os duplicados; cada um descarrega-se à parte e o primeiro abre logo. Um certificado
   que não se consiga guardar é indicado ao admin (descarrega-o no portal da CTT).
+  **Alteração (2026-12-24, pedido do utilizador):** o fecho já não abre nenhum certificado: o botão
+  mostra o carregamento e, no fim, "Entregas anteriores" atualiza. Cada entrega tem "Imprimir
+  certificados", que abre uma modal com um certificado por linha — à esquerda os serviços do seu
+  produto, à direita o botão que o abre numa aba para imprimir. Os serviços gravam-se com o
+  certificado (`ctt-document.services`) pela ordem dos produtos no pedido: o fecho envia os objetos
+  agrupados por produto e a CTT devolve um certificado por produto nessa ordem (confirmado no sandbox
+  a 2026-12-24 com Para Amanhã + Em 2 Dias). Nenhum PDF é lido. Se o número de certificados não
+  coincidir com o de produtos, ou numa recolha com vários produtos (pedido ordenado por envio), os
+  serviços ficam desconhecidos e a modal numera-os ("Certificado 1", "Certificado 2"…).
   **Resposta da CTT (2026-12-21):** o duplicado existe para haver duas cópias assinadas — uma fica
   com o remetente, assinada pelo estafeta, a outra segue com o estafeta, assinada por quem entrega
   a carga. As cópias são idênticas: guarda-se uma e o admin indica que se imprime em duplicado.

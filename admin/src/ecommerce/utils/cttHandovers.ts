@@ -149,33 +149,43 @@ export function handoverSuccessMessage(
 
 export type CttCertificateLink = {
   documentId: number | null;
+  /** The CTT services of the certificate's product (ids); empty when unknown. */
+  serviceIds: string[];
   label: { id: string; values: Record<string, number> };
   /** As the server names it: `ctt-certificado-<handover>.pdf`, or `…-<n>.pdf` (1-based) when several. */
   filename: string;
 };
 
 /**
- * One download per stored certificate of a handover: "Certificate" when there is one, "Certificate
- * 1", "Certificate 2"… when there are several. A view without the list falls back to the flag
- * (the first certificate, `documentId` null).
+ * One entry per stored certificate of a handover (CTT issues one per product). The button reads
+ * "Certificate" when the certificate's services are known (they name the row) or when there is only
+ * one, else "Certificate 1", "Certificate 2"… A view without the list falls back to the flag (the
+ * first certificate, `documentId` null).
  */
 export function certificateLinks(h: {
   id?: number;
   certificateIds?: number[];
+  certificates?: { id: number; serviceIds: string[] }[];
   certificateAvailable?: boolean;
 }): CttCertificateLink[] {
   const ids: (number | null)[] = Array.isArray(h.certificateIds) ? h.certificateIds : h.certificateAvailable ? [null] : [];
-  return ids.map(
-    (documentId, i): CttCertificateLink => ({
+  const servicesOf = (id: number | null): string[] => {
+    const found = Array.isArray(h.certificates) ? h.certificates.find((c) => c.id === id) : undefined;
+    return Array.isArray(found?.serviceIds) ? found!.serviceIds : [];
+  };
+  return ids.map((documentId, i): CttCertificateLink => {
+    const serviceIds = servicesOf(documentId);
+    return {
       documentId,
+      serviceIds,
       label:
-        ids.length > 1
+        ids.length > 1 && !serviceIds.length
           ? { id: 'ecommerce.ctt.certificate.downloadNumbered', values: { n: i + 1 } }
           : { id: 'ecommerce.ctt.certificate.download', values: {} },
       filename:
         ids.length > 1 ? `ctt-certificado-${h.id ?? ''}-${i + 1}.pdf` : `ctt-certificado-${h.id ?? ''}.pdf`,
-    })
-  );
+    };
+  });
 }
 
 /** The date CTT proposes for a refused pickup (e.g. after the cut-off time), or null. */

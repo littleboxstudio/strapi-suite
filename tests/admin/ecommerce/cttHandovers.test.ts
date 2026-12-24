@@ -166,7 +166,7 @@ describe('success message', () => {
       }
     }
     expect(say(pt, 'pt', 'store', { skipped: [], proposedDate: null, certificateIds: [1, 2] })).toBe(
-      'Envios fechados na CTT. A CTT emitiu 2 certificados (um por produto): leve-os todos com os volumes a uma loja CTT.'
+      'Envios fechados na CTT. Imprima os 2 certificados (um por produto) em “Entregas anteriores” e leve-os com os volumes a uma loja CTT.'
     );
   });
 
@@ -203,17 +203,31 @@ describe('success message', () => {
   it('one download per certificate: a single one keeps the plain label, several are numbered', () => {
     expect(certificateLinks({ id: 5, certificateIds: [] })).toEqual([]);
     expect(certificateLinks({ id: 5, certificateIds: [11] })).toEqual([
-      { documentId: 11, label: { id: 'ecommerce.ctt.certificate.download', values: {} }, filename: 'ctt-certificado-5.pdf' },
+      { documentId: 11, serviceIds: [], label: { id: 'ecommerce.ctt.certificate.download', values: {} }, filename: 'ctt-certificado-5.pdf' },
     ]);
     expect(certificateLinks({ id: 5, certificateIds: [11, 12] })).toEqual([
       // The fallback download name follows the server: the 1-based index, never the document id.
-      { documentId: 11, label: { id: 'ecommerce.ctt.certificate.downloadNumbered', values: { n: 1 } }, filename: 'ctt-certificado-5-1.pdf' },
-      { documentId: 12, label: { id: 'ecommerce.ctt.certificate.downloadNumbered', values: { n: 2 } }, filename: 'ctt-certificado-5-2.pdf' },
+      { documentId: 11, serviceIds: [], label: { id: 'ecommerce.ctt.certificate.downloadNumbered', values: { n: 1 } }, filename: 'ctt-certificado-5-1.pdf' },
+      { documentId: 12, serviceIds: [], label: { id: 'ecommerce.ctt.certificate.downloadNumbered', values: { n: 2 } }, filename: 'ctt-certificado-5-2.pdf' },
     ]);
     // An older view without the list: the flag alone still offers the (first) certificate.
     expect(certificateLinks({ id: 5, certificateAvailable: true } as any)).toEqual([
-      { documentId: null, label: { id: 'ecommerce.ctt.certificate.download', values: {} }, filename: 'ctt-certificado-5.pdf' },
+      { documentId: null, serviceIds: [], label: { id: 'ecommerce.ctt.certificate.download', values: {} }, filename: 'ctt-certificado-5.pdf' },
     ]);
+  });
+
+  it('a certificate with known services is named by them; the button stays "Certificate"', () => {
+    const links = certificateLinks({
+      id: 2,
+      certificateIds: [6, 7],
+      certificates: [
+        { id: 6, serviceIds: ['PARA_AMANHA'] },
+        { id: 7, serviceIds: ['EM_2_DIAS', 'EM_2_DIAS_PONTO'] },
+      ],
+    });
+    expect(links.map((l) => l.serviceIds)).toEqual([['PARA_AMANHA'], ['EM_2_DIAS', 'EM_2_DIAS_PONTO']]);
+    expect(links.map((l) => l.label.id)).toEqual(['ecommerce.ctt.certificate.download', 'ecommerce.ctt.certificate.download']);
+    expect(links.map((l) => l.filename)).toEqual(['ctt-certificado-2-1.pdf', 'ctt-certificado-2-2.pdf']);
   });
 
   it('fetchCertificate asks for one document of the handover', async () => {

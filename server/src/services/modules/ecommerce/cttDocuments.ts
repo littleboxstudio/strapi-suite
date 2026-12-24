@@ -10,6 +10,8 @@ export type CttDocumentInput = {
   base64: string;
   shipmentId?: number | null;
   handoverId?: number | null;
+  /** A certificate: the CTT services (ids) of its product, when known; empty otherwise. */
+  services?: string[];
 };
 
 /**
@@ -35,6 +37,7 @@ const EcommerceCttDocumentService = ({ strapi }: { strapi: Core.Strapi }) => {
           content: input.base64.replace(/\s+/g, ''),
           shipment: idOrNull(input.shipmentId),
           handover: idOrNull(input.handoverId),
+          ...(input.services?.length ? { services: input.services } : {}),
         },
       });
       return row.id as number;

@@ -1,7 +1,7 @@
 import { readFileSync } from 'fs';
 import { join } from 'path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import EcommerceCttHandoverService from '../../../server/src/services/modules/ecommerce/cttHandovers';
+import EcommerceCttHandoverService, { certificateServices } from '../../../server/src/services/modules/ecommerce/cttHandovers';
 import EcommerceCttDocumentService from '../../../server/src/services/modules/ecommerce/cttDocuments';
 import EcommerceShipmentService from '../../../server/src/services/modules/ecommerce/shipments';
 import EcommerceShippingService from '../../../server/src/services/modules/ecommerce/shipping';
@@ -547,6 +547,31 @@ describe('several certificates (one per product)', () => {
     await expect(handovers.certificate(second.id, view.certificateIds[0])).rejects.toBeInstanceOf(EcommerceNotFoundError);
   });
 
+  it('each certificate carries the services of its product, in the products\' order (no PDF read)', async () => {
+    const { c, handovers, ctt } = setup();
+    const ids = [
+      seedShipment(c, { serviceId: 'EM_2_DIAS', productCode: 'EMSF057.01' }),
+      seedShipment(c, { serviceId: 'PARA_AMANHA', productCode: 'EMSF056.01' }),
+      seedShipment(c, { serviceId: 'EM_2_DIAS_PONTO', productCode: 'EMSF057.01' }),
+      seedShipment(c, { serviceId: 'PARA_AMANHA', productCode: 'EMSF056.01' }),
+    ];
+    ctt.closeBody = closeOf([1, 2]);
+    const view = await handovers.closeAtStore(ids, 'user:1');
+    // The close sends EMSF056.01 before EMSF057.01: CTT answers in that order.
+    expect(view.certificates.map((x) => x.serviceIds)).toEqual([['PARA_AMANHA'], ['EM_2_DIAS', 'EM_2_DIAS_PONTO']]);
+    expect(view.certificates.map((x) => x.id)).toEqual(view.certificateIds);
+    expect(docRows(c).map((d) => d.services)).toEqual([['PARA_AMANHA'], ['EM_2_DIAS', 'EM_2_DIAS_PONTO']]);
+    expect((await handovers.list()).results[0].certificates).toEqual(view.certificates);
+  });
+
+  it('more or fewer certificates than products → the services are unknown (numbered in the admin)', async () => {
+    const { c, handovers, ctt } = setup();
+    const ids = [seedShipment(c, { productCode: 'EMSF057.01' }), seedShipment(c, { productCode: 'EMSF056.01' })];
+    ctt.closeBody = closeOf([1, 2, 3]);
+    const view = await handovers.closeAtStore(ids, 'user:1');
+    expect(view.certificates.map((x) => x.serviceIds)).toEqual([[], [], []]);
+  });
+
   it('a certificate that cannot be stored is counted: issued 4, missing 1, the other 3 downloadable', async () => {
     const { c, handovers, ctt } = setup();
     const ids = [1, 2, 3, 4].map((i) => seedShipment(c, { productCode: `EMSF00${i}.01` }));
@@ -926,5 +951,20 @@ describe('routes and controller', () => {
     const ctx = ctxOf();
     await controllerWith(svc).status(ctx);
     expect(ctx.body).toEqual({ active: false });
+  });
+});
+
+describe('certificateServices', () => {
+  const o = (id: number, product: string, serviceId: string) => ({ id, first: `D${id}`, last: `D${id}`, product, serviceId });
+  it('a close: one list per product in request order, services in the CTT order', () => {
+    const objects = [o(1, 'A', 'EM_2_DIAS_PONTO'), o(2, 'A', 'EM_2_DIAS'), o(3, 'B', 'EMS_ECONOMY')];
+    expect(certificateServices('STORE', objects, 2)).toEqual([['EM_2_DIAS', 'EM_2_DIAS_PONTO'], ['EMS_ECONOMY']]);
+  });
+  it('a count that does not match the products → unknown', () => {
+    expect(certificateServices('STORE', [o(1, 'A', 'EM_2_DIAS')], 2)).toEqual([[], []]);
+  });
+  it('a pickup: known only with a single product', () => {
+    expect(certificateServices('PICKUP', [o(1, 'A', 'EM_2_DIAS'), o(2, 'A', 'EM_2_DIAS')], 1)).toEqual([['EM_2_DIAS']]);
+    expect(certificateServices('PICKUP', [o(1, 'A', 'EM_2_DIAS'), o(2, 'B', 'PARA_AMANHA')], 2)).toEqual([[], []]);
   });
 });

@@ -34,6 +34,9 @@
     },
     "handover": {
       "type": "integer"
+    },
+    "services": {
+      "type": "json"
     }
   },
   "pluginOptions": {
