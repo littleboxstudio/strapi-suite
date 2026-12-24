@@ -73,6 +73,14 @@ import { getProviderDefinition } from './providers/registry';
 
 /** Creating a carrier shipment may take long (label generation): 30 s, passed to the adapter. */
 export const CREATE_SHIPMENT_TIMEOUT_MS = 30000;
+/**
+ * CTT Expresso answers CreateShipment in 10–30 s, sometimes more (it generates the guide), so its
+ * create call waits 90 s. Still below `STUCK_PENDING_SHIPMENT_MS` with the backstop.
+ */
+export const CTT_CREATE_SHIPMENT_TIMEOUT_MS = 90000;
+/** The create timeout for a carrier: CTT's own, else the common one. */
+export const createShipmentTimeout = (providerId: string): number =>
+  providerId === CTT_EXPRESSO_ID ? CTT_CREATE_SHIPMENT_TIMEOUT_MS : CREATE_SHIPMENT_TIMEOUT_MS;
 /** Every other carrier call (cancel, label). */
 export const CARRIER_CALL_TIMEOUT_MS = 15000;
 /** Our own backstop on top of the timeout handed to the adapter. */
@@ -839,9 +847,9 @@ const EcommerceShipmentService = ({ strapi }: { strapi: Core.Strapi }) => {
         carrier.adapter.createShipment!(
           request,
           carrier.runtime,
-          callOptions(shipment.providerId, shipment.id, CREATE_SHIPMENT_TIMEOUT_MS)
+          callOptions(shipment.providerId, shipment.id, createShipmentTimeout(shipment.providerId))
         ),
-        CREATE_SHIPMENT_TIMEOUT_MS + BACKSTOP_GRACE_MS,
+        createShipmentTimeout(shipment.providerId) + BACKSTOP_GRACE_MS,
         true
       );
       const externalId = typeof result?.externalId === 'string' ? clean(result.externalId) : '';

@@ -1,6 +1,8 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import EcommerceShipmentService, {
   CREATE_SHIPMENT_TIMEOUT_MS,
+  CTT_CREATE_SHIPMENT_TIMEOUT_MS,
+  createShipmentTimeout,
   CARRIER_CALL_TIMEOUT_MS,
   STUCK_PENDING_SHIPMENT_MS,
 } from '../../../server/src/services/modules/ecommerce/shipments';
@@ -390,6 +392,13 @@ describe('EcommerceShipmentService.create (CARRIER)', () => {
 
   it('the stale threshold is above the create timeout and its backstop', () => {
     expect(STUCK_PENDING_SHIPMENT_MS).toBeGreaterThanOrEqual(CREATE_SHIPMENT_TIMEOUT_MS + 5000);
+    expect(STUCK_PENDING_SHIPMENT_MS).toBeGreaterThanOrEqual(CTT_CREATE_SHIPMENT_TIMEOUT_MS + 5000);
+  });
+
+  it('CTT Expresso creates with 90 s; other carriers keep 30 s', () => {
+    expect(createShipmentTimeout('ctt-expresso')).toBe(90000);
+    expect(createShipmentTimeout('dpd-portugal')).toBe(30000);
+    expect(createShipmentTimeout('acme')).toBe(30000);
   });
 
   it('a deduplicating carrier: Retry offered, mark as failed refused', async () => {

@@ -31,7 +31,7 @@ import type {
 } from './types';
 
 /** Used when the caller passes no timeout (the shipment service always does). */
-const DEFAULT_CREATE_TIMEOUT_MS = 30000;
+const DEFAULT_CREATE_TIMEOUT_MS = 90000;
 const DEFAULT_TRACK_TIMEOUT_MS = 15000;
 /** The guide's reference on the shipment (`labelRef`): the stored document's id (Ruling 6). */
 export const CTT_DOC_PREFIX = 'ctt-doc:';
