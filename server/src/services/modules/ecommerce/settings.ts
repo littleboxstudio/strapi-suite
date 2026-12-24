@@ -503,6 +503,15 @@ const EcommerceSettingsService = ({ strapi }: { strapi: Core.Strapi }) => {
     return config;
   };
 
+  /**
+   * Whether an integration row is active. A CTT Expresso row with no active service is not: the
+   * server turns it off when its last service goes off, and a row activated before the services
+   * existed (the old CTT skeleton) must not block saving its configuration nor read as active.
+   */
+  const isRowActive = (row: IntegrationRow | null): boolean =>
+    Boolean(row?.active) &&
+    (row?.providerId !== CTT_EXPRESSO_ID || anyCttServiceActive(readCttServices(row?.config?.services)));
+
   const toView = (def: ProviderDefinition, row: IntegrationRow | null, key: Buffer | null): IntegrationView => {
     const { values, unreadable } = decryptAll(row?.secrets ?? null, key);
     const secrets: Record<string, string | null> = {};
@@ -514,7 +523,7 @@ const EcommerceSettingsService = ({ strapi }: { strapi: Core.Strapi }) => {
       id: def.id,
       category: def.category,
       name: def.name,
-      active: row?.active ?? false,
+      active: isRowActive(row),
       fields: def.fields,
       config: configWithDefaults(def, row?.config ?? null),
       secrets,
@@ -812,9 +821,8 @@ const EcommerceSettingsService = ({ strapi }: { strapi: Core.Strapi }) => {
           )
         );
       }
-      if (def.id === CTT_EXPRESSO_ID && row?.active) {
-        issues.push(...cttActivationIssues(readCttServices(row.config?.services)));
-      }
+      // A CTT row active without an active service (a stale state) saves as inactive instead.
+      const cttStale = def.id === CTT_EXPRESSO_ID && Boolean(row?.active) && !isRowActive(row);
       if (def.id === CTT_EXPRESSO_ID) issues.push(...cttBaseUrlIssues(configWithDefaults(def, nextConfig)));
       if (def.id === STORE_PICKUP_ID && row?.active) {
         // An active store pickup integration must keep a served country.
@@ -826,7 +834,7 @@ const EcommerceSettingsService = ({ strapi }: { strapi: Core.Strapi }) => {
         );
       }
       // Missing required fields only block saving an active integration; activation checks them.
-      const blocking = row?.active ? issues : issues.filter((i) => i.code !== 'required');
+      const blocking = row?.active && !cttStale ? issues : issues.filter((i) => i.code !== 'required');
       if (blocking.length) throw new EcommerceValidationError('Invalid settings', blocking);
 
       if (Object.keys(newSecrets).length && !key) throw new EcommerceSecretError('ENCRYPTION_KEY_MISSING');
@@ -858,9 +866,14 @@ const EcommerceSettingsService = ({ strapi }: { strapi: Core.Strapi }) => {
         changedFields.push(k);
       }
 
-      if (!changedFields.length) return toView(def, row, key);
+      if (!changedFields.length && !cttStale) return toView(def, row, key);
 
-      const data = { config, secrets, editorId: userId === undefined ? null : String(userId) };
+      const data = {
+        config,
+        secrets,
+        editorId: userId === undefined ? null : String(userId),
+        ...(cttStale ? { active: false } : {}),
+      };
       if (row) {
         await strapi.db.query(uids().integration).update({ where: { id: row.id }, data });
       } else {
@@ -981,7 +994,7 @@ const EcommerceSettingsService = ({ strapi }: { strapi: Core.Strapi }) => {
       if (cached && cached.expiresAt > Date.now()) return copyRuntime(cached.value);
       const generation = cacheGeneration;
       const row = await findRow(id);
-      const value = { ...buildRuntime(def, row), active: row?.active ?? false };
+      const value = { ...buildRuntime(def, row), active: isRowActive(row) };
       if (generation === cacheGeneration) {
         runtimeCache.set(id, { value, expiresAt: Date.now() + RUNTIME_TTL_MS });
       }
@@ -992,7 +1005,10 @@ const EcommerceSettingsService = ({ strapi }: { strapi: Core.Strapi }) => {
       const rows: IntegrationRow[] = await strapi.db
         .query(uids().integration)
         .findMany({ where: { category, active: true } });
-      return rows.map((r) => r.providerId).filter((id) => getProviderDefinition(id) !== undefined);
+      return rows
+        .filter((r) => isRowActive(r))
+        .map((r) => r.providerId)
+        .filter((id) => getProviderDefinition(id) !== undefined);
     },
 
     getStoreSettings,

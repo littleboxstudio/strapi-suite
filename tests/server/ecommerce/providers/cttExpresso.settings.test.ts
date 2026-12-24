@@ -138,6 +138,23 @@ describe('CTT Expresso services settings', () => {
     expect((await service.listIntegrations()).find((i) => i.id === ID)!.active).toBe(false);
   });
 
+  it('a row active without an active service (old CTT skeleton) reads inactive and saves its config', async () => {
+    const ctx = await configured();
+    const { service, tables } = ctx as any;
+    // An integration activated before the services existed: active, no services stored.
+    const row = Object.values(tables).flat().find((r: any) => r?.providerId === ID) as any;
+    row.active = true;
+    delete row.config.services;
+    expect((await service.listIntegrations()).find((i: any) => i.id === ID)!.active).toBe(false);
+    expect((await service.getRuntime(ID))!.active).toBe(false);
+    expect(await service.getActiveProviders('carrier')).not.toContain(ID);
+
+    const view = await service.updateIntegration(ID, { config: { clientId: 'other' }, secrets: SECRETS });
+    expect(view.active).toBe(false);
+    expect(row.active).toBe(false);
+    expect((await service.getRuntime(ID))!.config.clientId).toBe('other');
+  });
+
   it('activating with none active fails with NO_ACTIVE_SERVICE', async () => {
     const { service } = await configured();
     const err: any = await service.setActive(ID, true).catch((e) => e);
